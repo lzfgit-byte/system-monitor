@@ -383,6 +383,11 @@ iscc 编译 `setup.iss`，产出 `dist\Monitor-Setup-<版本>.exe`。
 14. **按钮"重影"**：右对齐按钮坐标写错——"隐藏到托盘"只比"退出"左移 6 px，
     两按钮重叠、露出底下按钮的边框，看起来像重影；修正间距。同时面板去掉
     `WS_EX_COMPOSITED`（Win11 合成残留伪影），曲线防闪烁改用跳过擦除。
+15. **验证脚本把面板抬成置顶后未还原**：截图前用 `HWND_TOPMOST` 置顶面板，
+    拍完忘记 `HWND_NOTOPMOST` 还原，运行中的面板就一直压在置顶带里——
+    此后打开设置/历史窗口虽然成为前台窗口，Z 序却仍在面板下面，
+    看起来像"子窗口开到主窗口后面"。排查时读 exstyle 确认
+    （面板 `WS_EX_TOPMOST` 位被置上）；脚本抬层级后必须还原。
 
 ## 10. 验证方法
 
@@ -390,6 +395,8 @@ iscc 编译 `setup.iss`，产出 `dist\Monitor-Setup-<版本>.exe`。
   是否被识别（开发期定位 §9 坑 4 的关键工具）；
 - **界面验证**：脚本截屏（`Graphics.CopyFromScreen`）+ 最近邻放大裁剪，
   核对任务栏读数、面板数据行、红字提示、标题栏；
+  脚本用 `SetWindowPos` 抬窗口层级截图后，务必 `HWND_NOTOPMOST` 还原
+  （见 §9 坑 15）；核对 Z 序用 `EnumWindows` 枚举顺序 + exstyle；
 - **端到端**：重启主程序 → 点一次 UAC"是" → 核对三个共享文件每秒更新与
   面板显示值一致；
 - 真机基准：Ryzen 7 9800X3D + RTX 5070 Ti + MSI B850M GAMING WIFI6E，
