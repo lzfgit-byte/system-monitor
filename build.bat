@@ -65,7 +65,7 @@ rem ---- compile ----
 cl /nologo /W3 /O2 /MT /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE /I build ^
    /Fo:build\ /Fe:build\monitor.exe ^
    src\common.cpp src\config.cpp src\pdh_query.cpp src\nvml_helper.cpp ^
-   src\collector.cpp src\taskbar_window.cpp src\panel_window.cpp ^
+   src\collector.cpp src\taskbar_window.cpp src\overlay_window.cpp src\panel_window.cpp ^
    src\settings_window.cpp src\history_window.cpp src\stats_store.cpp ^
    src\main.cpp ^
    %RES% ^

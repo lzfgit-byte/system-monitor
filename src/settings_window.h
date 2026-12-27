@@ -53,10 +53,12 @@ private:
     HFONT m_fontSmall = nullptr; // 说明文字小字体
 
     HWND m_chkEnable = nullptr;
+    HWND m_chkOverEnable = nullptr;  // 额头读数条开关
     HWND m_editFont = nullptr;
     HWND m_editPath = nullptr;   // 当前生效的配置文件路径（只读显示）
     HWND m_editLlm = nullptr;    // LLM 服务地址（可编辑）
     Row m_rows[ITEM_COUNT];
+    std::vector<HWND> m_ovChks;  // 额头读数条项目勾选框（按规范项索引）
     HWND m_lblOdd = nullptr;
     HWND m_lblHint1 = nullptr;
     HWND m_lblHint2 = nullptr;

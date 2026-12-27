@@ -3,6 +3,7 @@
 #include "config.h"
 #include "collector.h"
 #include "taskbar_window.h"
+#include "overlay_window.h"
 #include "settings_window.h"
 #include "history_window.h"
 #include "app_version.h"
@@ -588,6 +589,7 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DATA_UPDATED:
         RefreshValues();
         if (g_taskbar.IsVisible()) g_taskbar.Refresh();
+        if (g_overlay.IsVisible()) g_overlay.Refresh();
         g_historyWin.RefreshCharts();
         UpdateTrayTooltip();
         return 0;

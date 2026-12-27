@@ -14,6 +14,7 @@
 #include "taskbar_window.h"
 #include "settings_window.h"
 #include "history_window.h"
+#include "overlay_window.h"
 #include "stats_store.h"
 #include "app_version.h"
 #include <commctrl.h>
@@ -174,6 +175,18 @@ void OnConfigChanged() {
     } else {
         g_taskbar.Show(false);
     }
+
+    // 额头读数条显隐
+    if (cfg.overlay_enabled) {
+        if (!g_overlay.Hwnd()) {
+            g_overlay.Create(GetModuleHandle(nullptr));
+        } else {
+            g_overlay.Show(true);
+            g_overlay.Refresh();
+        }
+    } else {
+        g_overlay.Show(false);
+    }
 }
 
 void OnExit() {
@@ -226,6 +239,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         g_taskbar.Create(hInst);
     }
 
+    // 屏幕额头读数条（默认隐藏；勾选开关后才创建）
+    if (Config::Get().overlay_enabled) {
+        g_overlay.Create(hInst);
+    }
+
     // 托盘图标
     AddTrayIcon(hInst);
 
@@ -255,6 +273,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
                 g_collector.RequestSample();
         } else if (msg.wParam == IDT_REPOSITION) {
             g_taskbar.RepositionIfNeeded();
+            g_overlay.RepositionIfNeeded();
             EnsureSidecarRunning();
         } else if (msg.wParam == IDT_HOVER) {
             g_taskbar.UpdateHover();
@@ -276,6 +295,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     StopCpuTempSidecar();
     RemoveTrayIcon();
     g_taskbar.Destroy();
+    g_overlay.Destroy();
     g_settings.Destroy();
     g_historyWin.Destroy();
     g_stats.Flush();

@@ -2,6 +2,7 @@
 #include "config.h"
 #include "collector.h"
 #include "taskbar_window.h"
+#include "overlay_window.h"
 #include "app_version.h"
 #include <cwchar>
 #include <algorithm>
@@ -26,22 +27,27 @@ static constexpr int ID_CLOSE = 311;
 static constexpr int ID_BROWSE = 312;
 static constexpr int ID_EXPORT = 313;
 static constexpr int ID_LLM_EDIT = 314;
+static constexpr int ID_OVER_ENABLE = 315;    // 额头读数条开关
+static constexpr int ID_OVER_CHK_BASE = 320;  // 额头项目勾选框：ID_OVER_CHK_BASE + 规范项索引
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 // 项目行双列排布（每列 ROWS_PER_COL 行），窗口加宽压矮
 static constexpr int CLIENT_W = 720;
-static constexpr int CLIENT_H = 640;
+static constexpr int CLIENT_H = 800;
 static constexpr int X = 16;
 static constexpr int COL2_X = 370;          // 第二列起点
 static constexpr int ROW_H = 26;
 static constexpr int FIRST_ROW_Y = 64;
 static constexpr int ROWS_PER_COL = (ITEM_COUNT + 1) / 2;
 static constexpr int ODD_Y = FIRST_ROW_Y + ROWS_PER_COL * ROW_H + 6;
-static constexpr int DETAIL_CAP_Y = 360;
-static constexpr int DETAIL_EDIT_Y = 424;
-static constexpr int LLM_ROW_Y = 530;
-static constexpr int PATH_ROW_Y = 562;
-static constexpr int BTN_Y = 596;
+static constexpr int OV_CAP_Y = 356;        // 额头读数条说明
+static constexpr int OV_GRID_Y = 380;       // 额头项目勾选网格起点（4 列 × 5 行）
+static constexpr int OV_ROW_H = 24;
+static constexpr int DETAIL_CAP_Y = 520;
+static constexpr int DETAIL_EDIT_Y = 584;
+static constexpr int LLM_ROW_Y = 690;
+static constexpr int PATH_ROW_Y = 722;
+static constexpr int BTN_Y = 756;
 
 #define S(v) MulDiv((v), m_scalePct, 100)
 
@@ -153,6 +159,14 @@ void SettingsWindow::CreateControls() {
         m_inst, nullptr);
     SendMessageW(m_editFont, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
+    // 额头读数条开关（默认隐藏）
+    m_chkOverEnable = CreateWindowW(L"BUTTON", L"屏幕额头读数条（置顶显示）",
+        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+        S(380), S(14), S(240), S(22),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_OVER_ENABLE)),
+        m_inst, nullptr);
+    SendMessageW(m_chkOverEnable, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
     // 列标题（双列各重复一次）
     struct Caption { const wchar_t* text; int dx; int w; };
     static const Caption kCaptions[] = {
@@ -214,6 +228,24 @@ void SettingsWindow::CreateControls() {
         WS_CHILD | WS_VISIBLE, S(X), S(ODD_Y), S(688), S(20),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(m_lblOdd, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    // 额头读数条：显示项目勾选（4 列 × 5 行，按规范顺序）
+    HWND ovCap = CreateWindowW(L"STATIC",
+        L"额头读数条显示项目（勾选后在屏幕顶部居中显示，始终置顶）:",
+        WS_CHILD | WS_VISIBLE, S(X), S(OV_CAP_Y), S(688), S(18),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(ovCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_ovChks.resize(ITEM_COUNT);
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        int col = i / 5, row = i % 5;
+        m_ovChks[i] = CreateWindowW(L"BUTTON", kTaskItems[i].name,
+            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+            S(X + col * 170), S(OV_GRID_Y + row * OV_ROW_H), S(168), S(22),
+            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_OVER_CHK_BASE + i)),
+            m_inst, nullptr);
+        SendMessageW(m_ovChks[i], WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+    }
 
     // 悬浮详情模板说明
     HWND cap = CreateWindowW(L"STATIC", L"悬浮详细内容（鼠标悬停在任务栏读数上时显示，每行一条）:",
@@ -318,6 +350,12 @@ void SettingsWindow::RefreshFromConfig() {
 
     SendMessageW(m_chkEnable, BM_SETCHECK, cfg.taskbar_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
 
+    SendMessageW(m_chkOverEnable, BM_SETCHECK, cfg.overlay_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        uint8_t sel = (i < static_cast<int>(cfg.overlay_selected.size())) ? cfg.overlay_selected[i] : 0;
+        SendMessageW(m_ovChks[i], BM_SETCHECK, sel ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+
     wchar_t buf[16];
     swprintf(buf, 16, L"%d", cfg.taskbar_font_size);
     SetWindowTextW(m_editFont, buf);
@@ -370,6 +408,24 @@ void SettingsWindow::OnCommand(int ctrlId, int notify) {
         cfg.taskbar_enabled = (SendMessageW(m_chkEnable, BM_GETCHECK, 0, 0) == BST_CHECKED);
         Config::Save();
         OnConfigChanged();
+        return;
+    }
+
+    // 额头读数条开关
+    if (ctrlId == ID_OVER_ENABLE) {
+        cfg.overlay_enabled = (SendMessageW(m_chkOverEnable, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        Config::Save();
+        OnConfigChanged();
+        return;
+    }
+
+    // 额头读数条项目勾选
+    if (ctrlId >= ID_OVER_CHK_BASE && ctrlId < ID_OVER_CHK_BASE + ITEM_COUNT) {
+        int idx = ctrlId - ID_OVER_CHK_BASE;
+        cfg.overlay_selected[idx] =
+            (SendMessageW(m_ovChks[idx], BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
+        Config::Save();
+        if (cfg.overlay_enabled) g_overlay.Refresh();
         return;
     }
 

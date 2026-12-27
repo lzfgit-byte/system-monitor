@@ -292,6 +292,19 @@ InitializeSetup 先 taskkill 同级别 monitor.exe 并等辅助进程自退再�
 - 底部显示安装以来终身累计；数据更新时 `RefreshCharts()` 重绘；
   空数据时显示提示文字，避免越界（曾在此崩溃过一次）。
 
+### 6.6 屏幕额头读数条（overlay_window.cpp）
+
+- 屏幕顶部居中的细横条悬浮窗（`MonitorOverlayWindow`）：`WS_EX_LAYERED |
+  WS_EX_TOPMOST | WS_EX_NOACTIVATE`，逐像素 Alpha（UpdateLayeredWindow）
+  深色半透明底，灰色标题 + 按组着色的数值（配色与面板数值一致、深色底提亮）；
+- **默认隐藏**：配置 `[overlay] enabled=0`；设置窗口顶部开关勾选后才创建/显示；
+  显示项目由设置窗口"额头读数条显示项目"网格勾选（4 列 × 5 行，按规范顺序），
+  首次加载默认勾选 CPU 使用率/CPU 温度/GPU 使用率/GPU 温度/显存；
+- **始终置顶**：2 秒定时器重申 `HWND_TOPMOST`（单设一次即可，见坑 16），
+  全屏应用（浏览器 F11/视频/游戏）盖住任务栏时读窗随之隐藏（§6.2），
+  但额头条仍显示在所有窗口最上层；
+- 不拦截鼠标（`WM_NCHITTEST` 返回 `HTTRANSPARENT`），尺寸随内容/数据变化重建 DIB。
+
 ## 7. 配置设计
 
 `%APPDATA%\Monitor\config.ini`（WritePrivateProfileString/GetPrivateProfileInt）：
@@ -307,6 +320,9 @@ enabled=1
 font_size=15
 order=down,up,cpu,...        ; 全部 20 项 ID 的展示顺序（用户可任意排序）
 shown=down,up,cpu,mem        ; 勾选显示的项 ID 列表
+[overlay]
+enabled=0                    ; 屏幕额头读数条开关（默认隐藏）
+shown=cpu,cputemp,gpu,gputemp,vram ; 额头条勾选显示项 ID 列表
 [labels]
 <id>=                        ; 每项自定义标题，空 = 默认标题
 [detail]

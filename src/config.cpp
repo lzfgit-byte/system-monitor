@@ -195,6 +195,23 @@ void Config::Load() {
         }
     }
 
+    // ---- 额头读数条 ----
+    g_config.overlay_enabled = ReadBool(L"overlay", L"enabled", false);
+    g_config.overlay_selected.assign(ITEM_COUNT, 0);
+    std::wstring ovShown = ReadString(L"overlay", L"shown", L"");
+    if (!ovShown.empty()) {
+        for (int idx : ParseIdList(ovShown)) {
+            if (idx >= 0 && idx < ITEM_COUNT) g_config.overlay_selected[idx] = 1;
+        }
+    } else {
+        // 首次加载默认勾选 CPU 温度/GPU 温度/显存等（贴近截图样式）
+        static const wchar_t* const kDefOv[] = { L"cpu", L"cputemp", L"gpu", L"gputemp", L"vram" };
+        for (const wchar_t* id : kDefOv) {
+            int idx = FindTaskItemById(id);
+            if (idx >= 0) g_config.overlay_selected[idx] = 1;
+        }
+    }
+
     // 旧格式或首次启动：立即回写新格式（完成迁移）
     if (orderStr.empty()) Save();
 }
@@ -253,6 +270,17 @@ static void SaveTo(const std::wstring& path) {
     }
     WritePrivateProfileStringW(L"taskbar", L"order", orderStr.c_str(), path.c_str());
     WritePrivateProfileStringW(L"taskbar", L"shown", shownStr.c_str(), path.c_str());
+
+    // 额头读数条
+    WritePrivateProfileStringW(L"overlay", L"enabled",
+        g_config.overlay_enabled ? L"1" : L"0", path.c_str());
+    std::wstring ovStr;
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        if (!g_config.overlay_selected[i]) continue;
+        if (!ovStr.empty()) ovStr += L",";
+        ovStr += kTaskItems[i].id;
+    }
+    WritePrivateProfileStringW(L"overlay", L"shown", ovStr.c_str(), path.c_str());
 
     // 自定义标题
     for (int i = 0; i < ITEM_COUNT; ++i) {
