@@ -364,8 +364,10 @@ LibreHardwareMonitor 的托管库位于输出 `runtimes\win-x64\lib\net10.0\` �
 暂存 `monitor.exe` + 辅助进程文件到 `dist\stage`（排除 pdb/obj 等中间产物）→
 iscc 编译 `setup.iss`，产出 `dist\Monitor-Setup-<版本>.exe`。
 
-- **按用户安装**：`PrivilegesRequired=lowest`，默认目录 `{userpf}\Monitor`
-  （`%LOCALAPPDATA%\Programs\Monitor`），安装/卸载均无需 UAC；
+- **按用户安装**：`PrivilegesRequired=lowest`，安装/卸载均无需 UAC；目录页
+  默认值 `DefaultDirName={code:GetInstallDir}`：已安装过则读注册表
+  `Inno Setup: App Path`/`InstallLocation` 沿用原目录（升级展示并默认到正确
+  位置），未安装回退 `{userpf}\Monitor`；
 - 双语言向导：中文（`installer/Languages/ChineseSimplified.isl`，取自官方
   仓库，Inno 6.3+ 的 UTF-8 无 BOM 文件直接可读）+ 英文；
 - 可选任务：桌面快捷方式、"开机自动运行"（写 HKCU Run 的 `MonitorApp` 值，
