@@ -22,9 +22,10 @@ AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 VersionInfoVersion={#MyAppVersion}
 
-; 按用户安装：无需管理员权限，装到 %LOCALAPPDATA%\Programs\Monitor
+; 按用户安装：无需管理员权限。目录页默认值运行时读取已安装路径（升级沿用原目录），
+; 未安装时回退 {userpf}\Monitor
 PrivilegesRequired=lowest
-DefaultDirName={userpf}\Monitor
+DefaultDirName={code:GetInstallDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 
@@ -64,6 +65,30 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "立即运行{#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  UninstallSubKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+    '{74C3F2A1-9D6E-4B8A-A3C5-1E7F9D2B6A48}_is1';
+
+// 目录页默认值：已安装过则沿用原安装目录（读 Inno Setup: App Path / InstallLocation），
+// 未安装回退 {userpf}\Monitor，保证再次安装时展示并默认到正确目录
+function GetInstallDir(Param: String): String;
+var
+  loc: String;
+begin
+  Result := ExpandConstant('{userpf}\Monitor');
+  if RegQueryValueString(HKCU, UninstallSubKey, 'Inno Setup: App Path', loc) and
+     (Length(loc) > 0) then
+  begin
+    Result := loc;
+    Exit;
+  end;
+  if RegQueryValueString(HKCU, UninstallSubKey, 'InstallLocation', loc) then
+  begin
+    while (Length(loc) > 0) and (loc[Length(loc)] = '\') do Delete(loc, Length(loc), 1);
+    if Length(loc) > 0 then Result := loc;
+  end;
+end;
+
 // 安装程序启动时（早于文件提取）停掉正在运行的主程序（同完整性级别，taskkill
 // 有效），并等待提权辅助进程发现启动者已消失而自行退出，避免其 DLL 被占用导致
 // DeleteFile 错误 5
