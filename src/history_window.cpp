@@ -112,7 +112,7 @@ void HistoryWindow::CreateFonts() {
 }
 
 void HistoryWindow::CreateControls() {
-    HWND diskCap = CreateWindowW(L"STATIC", L"磁盘每日读写（MB/天）　蓝=读　红=写",
+    HWND diskCap = CreateWindowW(L"STATIC", L"磁盘每日读写（GB/天）　蓝=读　红=写",
         WS_CHILD | WS_VISIBLE, S(X), S(DISK_CAP_Y), S(GRAPH_W), S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(diskCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
@@ -170,13 +170,16 @@ static void PrepareGraphArea(HDC dc, const RECT& rc) {
     DeleteObject(borderPen);
 }
 
-// 柱顶标注的紧凑格式：≥1 万用"万"，≥100 取整，其余一位小数
+// 柱顶标注的紧凑格式：≥1 万用"万"，≥100 取整，≥1 一位小数，
+// <1 两位小数（GB 单位下小值不失真），0 显示 0
 static std::wstring BarLabel(double v) {
     if (v < 0) v = 0;
     wchar_t buf[32];
     if (v >= 10000) swprintf(buf, 32, L"%.1f万", v / 10000.0);
     else if (v >= 100) swprintf(buf, 32, L"%.0f", v);
-    else swprintf(buf, 32, L"%.1f", v);
+    else if (v >= 1) swprintf(buf, 32, L"%.1f", v);
+    else if (v > 0) swprintf(buf, 32, L"%.2f", v);
+    else swprintf(buf, 32, L"0");
     return buf;
 }
 
@@ -311,8 +314,8 @@ void HistoryWindow::DrawCharts(HDC dc) {
     double rd[30] = {}, wr[30] = {}, ce[30] = {}, ge[30] = {};
     double maxR = 0, maxW = 0, maxC = 0, maxG = 0;
     for (int i = 0; i < n; ++i) {
-        rd[i] = days[i].disk_read / 1048576.0;
-        wr[i] = days[i].disk_write / 1048576.0;
+        rd[i] = days[i].disk_read / 1073741824.0;
+        wr[i] = days[i].disk_write / 1073741824.0;
         ce[i] = days[i].cpu_wh;
         ge[i] = days[i].gpu_wh;
         maxR = std::max(maxR, rd[i]);
@@ -321,7 +324,7 @@ void HistoryWindow::DrawCharts(HDC dc) {
         maxG = std::max(maxG, ge[i]);
     }
     double maxDisk = std::max(maxR, maxW);
-    if (maxDisk < 1) maxDisk = 1;
+    if (maxDisk < 0.1) maxDisk = 0.1;
     maxDisk *= 1.1;
     double maxEnergy = std::max(maxC, maxG);
     if (maxEnergy < 0.1) maxEnergy = 0.1;
