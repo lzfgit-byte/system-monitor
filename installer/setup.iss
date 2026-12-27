@@ -1,0 +1,80 @@
+; ============================================================
+; 系统监控（Monitor）安装包脚本 — Inno Setup 6
+; 一键构建: installer\make_installer.bat [版本号]
+; 手动编译: iscc /DMyAppVersion=x.y.z installer\setup.iss
+; ============================================================
+
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
+
+#define MyAppName "系统监控"
+#define MyAppEnName "Monitor"
+#define MyAppPublisher "Monitor Project"
+#define MyAppExeName "monitor.exe"
+
+[Setup]
+; 同一 GUID 跨版本，升级/重装原地覆盖
+AppId={{74C3F2A1-9D6E-4B8A-A3C5-1E7F9D2B6A48}
+AppName={#MyAppName}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppVersion={#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+VersionInfoVersion={#MyAppVersion}
+
+; 按用户安装：无需管理员权限，装到 %LOCALAPPDATA%\Programs\Monitor
+PrivilegesRequired=lowest
+DefaultDirName={userpf}\Monitor
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+
+OutputDir=..\dist
+OutputBaseFilename={#MyAppEnName}-Setup-{#MyAppVersion}
+SetupIconFile=..\src\app.ico
+UninstallDisplayName={#MyAppName}
+UninstallDisplayIcon={app}\{#MyAppExeName}
+
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+
+; 安装时程序正在运行则先提示关闭（monitor.exe 锁定自身文件）
+CloseApplications=yes
+RestartApplications=no
+ArchitecturesInstallIn64BitMode=x64compatible
+
+[Languages]
+Name: "cn"; MessagesFile: "Languages\ChineseSimplified.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "autostart"; Description: "开机自动运行{#MyAppName}"
+
+[Files]
+; dist\stage 内全部文件（monitor.exe + cputemp 辅助进程及依赖）
+Source: "..\dist\stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "立即运行{#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// 开机自启：写 HKCU Run，与程序内设置同键同格式（带引号路径）
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('autostart') then
+    RegWriteStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'MonitorApp',
+      '"' + ExpandConstant('{app}') + '\{#MyAppExeName}"');
+end;
+
+// 卸载时移除自启注册表值（%APPDATA% 下的配置与累计统计保留）
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'MonitorApp');
+end;

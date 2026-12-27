@@ -67,15 +67,16 @@ monitor.exe（普通用户）                     cputemp.exe（提权，require
 | `src/collector.h/.cpp` | 采集线程主体；各指标采集函数；共享文件读取（含新鲜度判断） |
 | `src/pdh_query.h/.cpp` | PDH 性能计数器封装（单值查询 / 通配符实例数组查询） |
 | `src/nvml_helper.h/.cpp` | NVML 动态加载封装（使用率/显存/温度/功率/风扇） |
-| `src/taskbar_window.h/.cpp` | 任务栏读数悬浮窗：定位、两行网格布局、Z 序维护 |
 | `src/taskbar_window.h/.cpp` | 任务栏读数悬浮窗：定位、两行网格布局、Z 序维护；悬浮详情窗口（UpdateLayeredWindow） |
 | `src/panel_window.h/.cpp` | 面板窗口：数据行、曲线绘制、基础设置（自启/间隔）、打开设置窗口按钮 |
 | `src/settings_window.h/.cpp` | 任务栏显示设置窗口：勾选/排序/自定义标题/字号/详情模板 |
-| `src/history_window.h/.cpp` | 历史统计窗口：按天折线（每小时读写/能量）、当天合计、终身累计 |
+| `src/history_window.h/.cpp` | 历史统计窗口：最近 30 天每日读写/能量趋势折线、安装以来累计 |
 | `src/stats_store.h/.cpp` | 跨会话累计统计存储：按天聚合、30 天保留、周期回写 |
 | `src/config.h/.cpp` | INI 配置读写、开机自启注册表 |
 | `tools/cputemp/` | 辅助进程（C#，net10.0-windows）：传感器读取与共享文件写入 |
 | `tools/gen_icon.py` | 图标生成（纯标准库） |
+| `installer/setup.iss` + `make_installer.bat` | Inno Setup 安装包脚本与一键构建脚本 |
+| `installer/Languages/ChineseSimplified.isl` | 中文向导语言包（官方源码附带） |
 
 ## 4. 数据采集设计
 
@@ -318,6 +319,26 @@ copy build_sidecar\* build\
 输出需与 `monitor.exe` 同目录（主程序按自身目录定位 `cputemp.exe`）。
 LibreHardwareMonitor 的托管库位于输出 `runtimes\win-x64\lib\net10.0\` 下，
 递归复制即可。
+
+### 8.3 安装包（installer/）
+
+`installer/make_installer.bat` 一键构建：编译主程序 → `dotnet publish`
+辅助进程到 `dist\sidecar`（干净目录，避免 build\ 内运行中的文件锁）→
+暂存 `monitor.exe` + 辅助进程文件到 `dist\stage`（排除 pdb/obj 等中间产物）→
+iscc 编译 `setup.iss`，产出 `dist\Monitor-Setup-<版本>.exe`。
+
+- **按用户安装**：`PrivilegesRequired=lowest`，默认目录 `{userpf}\Monitor`
+  （`%LOCALAPPDATA%\Programs\Monitor`），安装/卸载均无需 UAC；
+- 双语言向导：中文（`installer/Languages/ChineseSimplified.isl`，取自官方
+  仓库，Inno 6.3+ 的 UTF-8 无 BOM 文件直接可读）+ 英文；
+- 可选任务：桌面快捷方式、"开机自动运行"（写 HKCU Run 的 `MonitorApp` 值，
+  与程序内 `Config::SetAutostart` 同键同格式：带引号的完整路径）；卸载时删除该值；
+- `CloseApplications=yes`：安装时若程序在运行（monitor.exe 锁定自身），
+  走重启管理器提示关闭；
+- 版本号可外部覆盖：脚本用 `#ifndef MyAppVersion` 包住默认值，
+  `iscc /DMyAppVersion=x.y.z` 或 bat 的第一个参数生效；
+- 主程序新增 VERSIONINFO 资源（`src/monitor.rc`，1.0.0.0），文件属性与
+  安装包显示版本号。
 
 ## 9. 实测坑清单
 
