@@ -525,10 +525,11 @@ void HoverWindow::Render(HWND anchor) {
     int fontH = static_cast<int>(13 * scale);
     if (fontH < 8) fontH = 8;
     if (m_font) { DeleteObject(m_font); m_font = nullptr; }
+    // 详情文字用仿宋、常规粗细；深色半透明底上 ClearType 显粗，改用灰度抗锯齿
     m_font = CreateFontW(
         -fontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"FangSong");
 
     int padX = static_cast<int>(14 * scale);
     int padY = static_cast<int>(8 * scale);

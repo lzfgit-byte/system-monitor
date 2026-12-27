@@ -197,6 +197,8 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
   WS_EX_TOOLWINDOW`，`WM_NCHITTEST` 返回 `HTTRANSPARENT` 不拦截鼠标；
   内容用 32 位 DIB + `UpdateLayeredWindow`（ULW_ALPHA）逐像素合成，
   尺寸不变时复用 DIB，仅重绘文本；
+- 详情文字为仿宋、常规粗细（FW_NORMAL + 灰度抗锯齿；深色底上 ClearType
+  渲染会显得偏粗）；
 - 数据更新（WM_DATA_UPDATED）与读窗重锚定时若详情窗可见则重渲染，保持数值新鲜。
 
 ### 6.4 设置窗口（settings_window.cpp）与奇数规则
