@@ -90,6 +90,18 @@ std::wstring FormatTokRate(double tokS) {
     return buf;
 }
 
+std::wstring FormatTokens(uint64_t n) {
+    wchar_t buf[64];
+    if (n >= 100000000ull) {
+        swprintf(buf, 64, L"%.2f 亿", static_cast<double>(n) / 1e8);
+    } else if (n >= 10000ull) {
+        swprintf(buf, 64, L"%.2f 万", static_cast<double>(n) / 1e4);
+    } else {
+        swprintf(buf, 64, L"%llu", static_cast<unsigned long long>(n));
+    }
+    return buf;
+}
+
 const wchar_t* LlmStateText(int state) {
     switch (state) {
     case LLM_STATE_IDLE:       return L"空闲";
@@ -160,6 +172,8 @@ const TaskItemInfo kTaskItems[ITEM_COUNT] = {
     { L"toks",      L"生成速度",    L"生成" },
     { L"prefill",   L"预填充速度",  L"预填充" },
     { L"state",     L"生成状态",    L"状态" },
+    { L"tokin",     L"累计输入 Token", L"入Token" },
+    { L"tokout",    L"累计输出 Token", L"出Token" },
 };
 
 int FindTaskItemById(const std::wstring& id) {
@@ -221,6 +235,12 @@ std::wstring TaskItemValue(int item, const MonitorData& d) {
     case ITEM_TOKS:    return FormatTokRate(d.llm_tok_s);
     case ITEM_PREFILL: return FormatTokRate(d.llm_prefill_tok_s);
     case ITEM_STATE:   return LlmStateText(d.llm_state);
+    case ITEM_TOKIN:
+        if (d.llm_totals_ok) return FormatTokens(d.llm_total_in);
+        return L"--";
+    case ITEM_TOKOUT:
+        if (d.llm_totals_ok) return FormatTokens(d.llm_total_out);
+        return L"--";
     }
     return L"--";
 }
@@ -276,6 +296,7 @@ const std::vector<std::wstring>& DefaultDetailTemplate() {
         L"磁盘: $diskusage   读 $diskread   写 $diskwrite",
         L"GPU: $gpu   温度 $gputemp   功率 $gpupower   风扇 $gpufan   显存 $vram",
         L"LLM: $state   生成 $toks   预填充 $prefill",
+        L"LLM 累计: 输入 $tokin   输出 $tokout",
     };
     return lines;
 }

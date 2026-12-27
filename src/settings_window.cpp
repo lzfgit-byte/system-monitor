@@ -219,7 +219,7 @@ void SettingsWindow::CreateControls() {
     SendMessageW(m_lblHint1, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
 
     m_lblHint2 = CreateWindowW(L"STATIC",
-        L"$diskusage $diskread $diskwrite $gpu $gpupower $gpufan $vram $gputemp $toks $prefill $state",
+        L"$diskusage $diskread $diskwrite $gpu $gpupower $gpufan $vram $gputemp $toks $prefill $state $tokin $tokout",
         WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y + 38), S(430), S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(m_lblHint2, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);

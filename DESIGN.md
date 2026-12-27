@@ -71,7 +71,7 @@ monitor.exe（普通用户）                     cputemp.exe（提权，require
 | `src/panel_window.h/.cpp` | 面板窗口：数据行、曲线绘制、基础设置（自启/间隔）、打开设置窗口按钮 |
 | `src/settings_window.h/.cpp` | 任务栏显示设置窗口：勾选/排序/自定义标题/字号/详情模板 |
 | `src/history_window.h/.cpp` | 历史统计窗口：最近 30 天每日读写/能量趋势折线、安装以来累计 |
-| `src/stats_store.h/.cpp` | 跨会话累计统计存储：按天聚合、30 天保留、周期回写 |
+| `src/stats_store.h/.cpp` | 跨会话累计统计存储：按天聚合、30 天保留、周期回写；LLM 累计 Token 单独持久化（`llm_tokens.txt`，不受保留期影响） |
 | `src/config.h/.cpp` | INI 配置读写、开机自启注册表 |
 | `tools/cputemp/` | 辅助进程（C#，net10.0-windows）：传感器读取与共享文件写入 |
 | `tools/gen_icon.py` | 图标生成（纯标准库） |
@@ -94,6 +94,7 @@ monitor.exe（普通用户）                     cputemp.exe（提权，require
 | CPU 温度/功率 | 辅助进程共享文件 | 见 §5 |
 | CPU 风扇 | 辅助进程共享文件（主板 SuperIO 传感器） | 见 §5.4 |
 | LLM 生成/预填充速度、状态 | WinHTTP 轮询本机推理服务 `/metrics`（地址为 `[llm] api_url`） | 只取 `metrics.live` 的 `tok_s`/`prefill_tok_s_mean`/`state`（定向字段扫描，不做完整 JSON 解析、不存正文）；生成中取实时速度，空闲回退最近一条请求的解码速度；服务未启动或地址留空显示 `--` |
+| LLM 累计输入/输出 Token | 同上，`/metrics` 顶层 `totals`（`since`/`prompt_tokens`/`output_tokens`） | 引擎启动以来的累计计数器；采集端与持久化基线做增量积分得到"安装以来"累计；引擎重启（`since` 变化）只重置基线、累计不清零 |
 
 ### 4.2 共享文件协议（主程序 ↔ 辅助进程）
 
@@ -119,6 +120,11 @@ monitor.exe（普通用户）                     cputemp.exe（提权，require
 - CPU/GPU 能量：`累计 += 功率(W) × 间隔(秒) / 3600`（Wh），功率不可用（-1）的轮次跳过；
 - 活跃时长：采样间隔秒数累加；
 - 聚合粒度只到天（每日记录 + 终身累计），历史折线按天绘制。
+
+LLM 累计 Token 走独立通道：引擎 `totals` 是自启动累计的计数器，采集端每轮
+与持久化基线（`llm_tokens.txt` 的 `since`/输入/输出）比较做增量积分；
+`since` 变化说明引擎重启，只重置基线。累计值不受 daily_stats 的 30 天清理影响，
+随 Flush 周期与退出回写。
 
 持久化文件 `%APPDATA%\Monitor\daily_stats.txt`（纯 ASCII 行文本）：
 
@@ -195,7 +201,7 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
 
 ### 6.1 桌面面板（panel_window.cpp）
 
-- 数据网格**一行三列**（21 项 7 行）：列 X、标签宽、数值宽在创建前由
+- 数据网格**一行三列**（23 项 8 行）：列 X、标签宽、数值宽在创建前由
   `MeasureLayout()` 用字体实测——标签列取最宽标签，数值列取每项**最坏值文本**
   （`kMeasureTexts`，如 "100 %   (读 999.9 MB/s / 写 999.9 MB/s)"）的宽度，
   保证数值随时间变化不裁切；客户区宽度自适应（96 DPI 下约 843 px），
@@ -203,12 +209,13 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
 - 前 16 格为实时数据（CPU 使用率/功率/风扇/温度、内存、下载/上传、磁盘占用、
   GPU 使用率/功率/风扇/显存/温度、LLM 生成速度/预填充速度/生成状态），
   数值按硬件分组着色（CPU 系橙、GPU 系青、温度红、风扇灰）；
-  后 5 格为本次运行累计统计（运行时长、磁盘读/写总量、CPU/GPU 能量消耗，见 §4.4）；
+  后 7 格为累计统计（运行时长、磁盘读/写总量、CPU/GPU 能量消耗、
+  LLM 累计输入/输出 Token，见 §4.4）；
 - 两条历史曲线（GDI 绘制，白底点线网格）：CPU 使用率（固定 0–100 刻度）、
   网速（自动刻度，下限 64 KB/s 防抖动），右上角绘制当前值/峰值信息；
 - 设置区：开机自启 + 刷新间隔下拉 + **任务栏设置**按钮（打开独立设置窗口）+
   隐藏到托盘/退出按钮；任务栏显示项的勾选/排序/标题等设置全部在设置窗口中
-  （面板因此变矮；网格扩到 7 行后 CLIENT_H 现为 466）；
+  （面板因此变矮；网格扩到 8 行后 CLIENT_H 现为 490）；
 - 关闭按钮 = 隐藏到托盘（退出需用按钮或托盘右键菜单）；
 - 面板不使用 `WS_EX_COMPOSITED`（Win11 合成样式下子控件会残留重影），
   改为曲线区重绘时跳过背景擦除（WM_ERASEBKGND 对纯曲线更新返回 1）防闪烁；
@@ -280,7 +287,7 @@ show_panel_on_start=1
 [taskbar]
 enabled=1
 font_size=15
-order=down,up,cpu,...        ; 全部 18 项 ID 的展示顺序（用户可任意排序）
+order=down,up,cpu,...        ; 全部 20 项 ID 的展示顺序（用户可任意排序）
 shown=down,up,cpu,mem        ; 勾选显示的项 ID 列表
 [labels]
 <id>=                        ; 每项自定义标题，空 = 默认标题

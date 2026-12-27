@@ -59,6 +59,11 @@ struct MonitorData {
     double llm_prefill_tok_s = -1;     // 预填充速度 tok/s（仅读取中有效）
     int llm_state = -1;                // LlmState 枚举值
 
+    // LLM 累计 token（安装以来持久化，见 stats_store llm_tokens.txt）
+    bool llm_totals_ok = false;        // 本轮读到 /metrics 的 totals
+    uint64_t llm_total_in = 0;         // 累计输入 token
+    uint64_t llm_total_out = 0;        // 累计输出 token
+
     // 本次运行累计统计（从启动到现在）
     // 跨会话累计统计（从安装以来，持久化于 daily_stats.txt）
     uint64_t uptime_seconds = 0;          // 累计活跃时长（秒）
@@ -90,6 +95,8 @@ enum TaskItemId {
     ITEM_TOKS,           // LLM 生成速度
     ITEM_PREFILL,        // LLM 预填充速度
     ITEM_STATE,          // LLM 生成状态
+    ITEM_TOKIN,          // LLM 累计输入 token
+    ITEM_TOKOUT,         // LLM 累计输出 token
     ITEM_COUNT
 };
 
@@ -153,6 +160,7 @@ std::wstring FormatSizeMb(uint64_t mb);           // 例如 "14.2 GB"
 std::wstring FormatTemp(int tempC);               // 例如 "42 ℃"，不可用时 "--"
 std::wstring FormatUptime(uint64_t seconds);      // 例如 "3 天 5 小时"，自动选单位
 std::wstring FormatTokRate(double tokS);          // 例如 "90.2 tok/s"，不可用时 "--"
+std::wstring FormatTokens(uint64_t n);            // 例如 "19.75 亿" / "1131.21 万"
 const wchar_t* LlmStateText(int state);           // 中文状态文本，未知时 "--"
 
 const wchar_t* AppDisplayName();                  // "系统监控"

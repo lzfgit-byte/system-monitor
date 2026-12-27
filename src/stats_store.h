@@ -6,6 +6,12 @@
 //   D <日期> <磁盘读字节> <磁盘写字节> <CPU Wh> <GPU Wh> <活跃秒>
 //   H <日期> <小时0-23> <磁盘读字节> <磁盘写字节> <CPU Wh> <GPU Wh>
 //
+// LLM 累计 token 单独持久化（不受 30 天清理影响，真正"安装以来"）：
+//   %APPDATA%\Monitor\llm_tokens.txt：
+//   L <累计输入> <累计输出> <引擎since> <引擎输入> <引擎输出>
+// 后三项是引擎 totals 基线：采集端用增量积分得到累计值，
+// 引擎重启（since 变化）时只重置基线、累计不清零。
+//
 // 启动时加载：各天记录进内存，终身累计 = 全部天记录之和，
 // 超过 30 天的旧记录丢弃；运行中按采样增量累加（含当天小时桶），
 // 由定时器周期回写、退出时再回写一次。
@@ -38,6 +44,15 @@ public:
     double LifetimeGpuWh() const { return m_life_gpu; }
     uint64_t LifetimeUptime() const { return m_life_uptime; }
 
+    // LLM 累计 token（安装以来持久化，跨会话）
+    uint64_t LifetimeLlmIn() const { return m_llm_in; }
+    uint64_t LifetimeLlmOut() const { return m_llm_out; }
+    void AddLlmTokens(uint64_t in, uint64_t out) { m_llm_in += in; m_llm_out += out; }
+
+    // 引擎 totals 基线（启动时从文件恢复；采集端每轮更新并随 Flush 回写）
+    bool HasEngBaseline(double& since, uint64_t& in, uint64_t& out) const;
+    void SetEngBaseline(double since, uint64_t in, uint64_t out);
+
     // 天记录按日期升序，当天在最后
     const std::vector<DayRecord>& Days() const { return m_days; }
     const DayRecord* Find(const std::wstring& date) const;
@@ -45,11 +60,18 @@ public:
 private:
     DayRecord& DayRef(const std::wstring& date);
     DayRecord* FindMut(const std::wstring& date);
+    void LoadLlm();      // 读 llm_tokens.txt（累计值 + 引擎基线）
+    void FlushLlm();     // 回写 llm_tokens.txt
 
     std::wstring m_today;
     std::vector<DayRecord> m_days;
     uint64_t m_life_read = 0, m_life_write = 0, m_life_uptime = 0;
     double m_life_cpu = 0, m_life_gpu = 0;
+
+    uint64_t m_llm_in = 0, m_llm_out = 0;          // 安装以来累计 token
+    bool m_eng_has_base = false;                   // 是否有引擎基线
+    double m_eng_since = 0;
+    uint64_t m_eng_in = 0, m_eng_out = 0;
 };
 
 extern StatsStore g_stats;

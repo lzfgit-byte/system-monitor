@@ -4,6 +4,7 @@
 #include "common.h"
 #include <windows.h>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -114,6 +115,51 @@ void StatsStore::Load() {
         m_life_gpu += rec.gpu_wh;
         m_life_uptime += rec.uptime;
     }
+
+    LoadLlm();
+}
+
+// LLM 累计 token 与引擎基线：单行 L 记录
+void StatsStore::LoadLlm() {
+    m_llm_in = m_llm_out = 0;
+    m_eng_has_base = false;
+
+    std::wstring path = AppDataDir() + L"\\llm_tokens.txt";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+
+    char line[256] = {};
+    DWORD got = 0;
+    ReadFile(h, line, sizeof(line) - 1, &got, nullptr);
+    CloseHandle(h);
+    line[got] = '\0';
+
+    unsigned long long ci = 0, co = 0, ei = 0, eo = 0;
+    double es = 0;
+    if (sscanf(line, "L %llu %llu %lf %llu %llu", &ci, &co, &es, &ei, &eo) == 5) {
+        m_llm_in = ci;
+        m_llm_out = co;
+        m_eng_has_base = true;
+        m_eng_since = es;
+        m_eng_in = ei;
+        m_eng_out = eo;
+    }
+}
+
+bool StatsStore::HasEngBaseline(double& since, uint64_t& in, uint64_t& out) const {
+    if (!m_eng_has_base) return false;
+    since = m_eng_since;
+    in = m_eng_in;
+    out = m_eng_out;
+    return true;
+}
+
+void StatsStore::SetEngBaseline(double since, uint64_t in, uint64_t out) {
+    m_eng_has_base = true;
+    m_eng_since = since;
+    m_eng_in = in;
+    m_eng_out = out;
 }
 
 void StatsStore::Flush() {
@@ -132,6 +178,23 @@ void StatsStore::Flush() {
     if (h != INVALID_HANDLE_VALUE) {
         DWORD written = 0;
         WriteFile(h, out.data(), static_cast<DWORD>(out.size()), &written, nullptr);
+        CloseHandle(h);
+    }
+
+    FlushLlm();
+}
+
+void StatsStore::FlushLlm() {
+    char line[256];
+    snprintf(line, sizeof(line), "L %llu %llu %.3f %llu %llu\n",
+        m_llm_in, m_llm_out, m_eng_since, m_eng_in, m_eng_out);
+
+    std::wstring path = AppDataDir() + L"\\llm_tokens.txt";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0,
+        nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(h, line, static_cast<DWORD>(strlen(line)), &written, nullptr);
         CloseHandle(h);
     }
 }

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "winhttp.lib")
@@ -397,51 +398,95 @@ namespace {
 
 // 在 JSON 文本的 [from, end) 范围内查找一个键的数值（宽松扫描：找到键后读其后的数字）。
 // metrics 结构固定且字段名唯一，无需完整解析器。
-bool FindNumberField(const std::string& json, size_t from, const std::string& key, double& out) {
+bool FindNumberField(const std::string& json, size_t from, size_t end,
+                     const std::string& key, double& out) {
     size_t pos = from;
     const std::string quoted = "\"" + key + "\"";
-    while ((pos = json.find(quoted, pos)) != std::string::npos) {
+    while ((pos = json.find(quoted, pos)) != std::string::npos && pos < end) {
         pos += quoted.size();
         // 跳过空白，期望冒号
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
-                                     json[pos] == '\r' || json[pos] == '\n')) ++pos;
-        if (pos >= json.size() || json[pos] != ':') continue;   // 只是字符串值，不是键
+        while (pos < end && (json[pos] == ' ' || json[pos] == '\t' ||
+                             json[pos] == '\r' || json[pos] == '\n')) ++pos;
+        if (pos >= end || json[pos] != ':') continue;   // 只是字符串值，不是键
         ++pos;
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
-                                     json[pos] == '\r' || json[pos] == '\n')) ++pos;
-        if (pos < json.size() && json[pos] == 'n') { ++pos; continue; }       // null
-        char* end = nullptr;
-        double v = strtod(json.c_str() + pos, &end);
-        if (end != json.c_str() + pos) {
+        while (pos < end && (json[pos] == ' ' || json[pos] == '\t' ||
+                             json[pos] == '\r' || json[pos] == '\n')) ++pos;
+        if (pos < end && json[pos] == 'n') { ++pos; continue; }       // null
+        char* endp = nullptr;
+        double v = strtod(json.c_str() + pos, &endp);
+        if (endp != json.c_str() + pos) {
             out = v;
             return true;
         }
-        pos = static_cast<size_t>(end - json.c_str());
+        pos = static_cast<size_t>(endp - json.c_str());
     }
     return false;
 }
 
 // 查找一个键的字符串值（如 state）
-bool FindStringField(const std::string& json, size_t from, const std::string& key, std::string& out) {
+bool FindStringField(const std::string& json, size_t from, size_t end,
+                     const std::string& key, std::string& out) {
     size_t pos = from;
     const std::string quoted = "\"" + key + "\"";
-    while ((pos = json.find(quoted, pos)) != std::string::npos) {
+    while ((pos = json.find(quoted, pos)) != std::string::npos && pos < end) {
         pos += quoted.size();
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
-                                     json[pos] == '\r' || json[pos] == '\n')) ++pos;
-        if (pos >= json.size() || json[pos] != ':') continue;   // 只是字符串值，不是键
+        while (pos < end && (json[pos] == ' ' || json[pos] == '\t' ||
+                             json[pos] == '\r' || json[pos] == '\n')) ++pos;
+        if (pos >= end || json[pos] != ':') continue;   // 只是字符串值，不是键
         ++pos;
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
-                                     json[pos] == '\r' || json[pos] == '\n')) ++pos;
-        if (pos < json.size() && json[pos] == '"') {
+        while (pos < end && (json[pos] == ' ' || json[pos] == '\t' ||
+                             json[pos] == '\r' || json[pos] == '\n')) ++pos;
+        if (pos < end && json[pos] == '"') {
             ++pos;
             size_t start = pos;
-            while (pos < json.size() && json[pos] != '"') ++pos;
+            while (pos < end && json[pos] != '"') ++pos;
             out.assign(json, start, pos - start);
             return true;
         }
     }
     return false;
+}
+
+// pos 指向一个 JSON 值的开头；返回该值结束后的位置。
+// 对象/数组按深度配对（字符串内的引号与括号跳过），避免把值内部字符当结构。
+size_t FindValueEnd(const std::string& s, size_t pos) {
+    size_t i = pos;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) ++i;
+    if (i >= s.size()) return s.size();
+    char c = s[i];
+    if (c == '"') {
+        ++i;
+        while (i < s.size() && s[i] != '"') {
+            if (s[i] == '\\') ++i;
+            ++i;
+        }
+        return i + 1;
+    }
+    if (c == '{' || c == '[') {
+        int depth = 0;
+        while (i < s.size()) {
+            char ch = s[i];
+            if (ch == '"') {
+                ++i;
+                while (i < s.size() && s[i] != '"') {
+                    if (s[i] == '\\') ++i;
+                    ++i;
+                }
+                ++i;
+                continue;
+            }
+            if (ch == '{' || ch == '[') ++depth;
+            else if (ch == '}' || ch == ']') {
+                --depth;
+                if (depth == 0) return i + 1;
+            }
+            ++i;
+        }
+        return s.size();
+    }
+    while (i < s.size() && s[i] != ',' && s[i] != '}' && s[i] != ']' &&
+           s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n') ++i;
+    return i;
 }
 
 int MapLlmState(const std::string& s) {
@@ -532,16 +577,50 @@ void Collector::CollectLLM(MonitorData& d) {
     size_t livePos = found + liveKey.size();
 
     std::string state;
-    if (!FindStringField(body, livePos, "state", state)) return;
+    if (!FindStringField(body, livePos, body.size(), "state", state)) return;
 
     double tok = -1, prefill = -1, lastDecode = -1;
-    bool hasTok = FindNumberField(body, livePos, "tok_s", tok);
-    bool hasPrefill = FindNumberField(body, livePos, "prefill_tok_s_mean", prefill);
+    bool hasTok = FindNumberField(body, livePos, body.size(), "tok_s", tok);
+    bool hasPrefill = FindNumberField(body, livePos, body.size(), "prefill_tok_s_mean", prefill);
     // 空闲回退：最近一条完成请求的解码速度（requests[0] 为最新）
-    bool hasLast = FindNumberField(body, 0, "decode_tok_s", lastDecode);
+    bool hasLast = FindNumberField(body, 0, body.size(), "decode_tok_s", lastDecode);
 
     d.llm_available = true;
     d.llm_state = MapLlmState(state);
+
+    // 累计 token：totals 为引擎启动以来的累计计数器；
+    // 与持久化基线做增量积分得到"安装以来"的累计值，跨会话不清零
+    const std::string totalsKey = "\"totals\"";
+    size_t tpos = body.find(totalsKey);
+    if (tpos != std::string::npos) {
+        tpos += totalsKey.size();
+        while (tpos < body.size() && (body[tpos] == ' ' || body[tpos] == '\t' ||
+                                      body[tpos] == '\r' || body[tpos] == '\n')) ++tpos;
+        if (tpos < body.size() && body[tpos] == ':') {
+            ++tpos;
+            size_t tend = FindValueEnd(body, tpos);
+            double since = 0, tin = 0, tout = 0;
+            if (FindNumberField(body, tpos, tend, "since", since) &&
+                FindNumberField(body, tpos, tend, "prompt_tokens", tin) &&
+                FindNumberField(body, tpos, tend, "output_tokens", tout)) {
+                double bSince = 0;
+                uint64_t bIn = 0, bOut = 0;
+                uint64_t curIn = static_cast<uint64_t>(tin > 0 ? tin : 0);
+                uint64_t curOut = static_cast<uint64_t>(tout > 0 ? tout : 0);
+                if (g_stats.HasEngBaseline(bSince, bIn, bOut) && std::abs(since - bSince) < 1.0) {
+                    // 引擎未重启：积分自上次基线以来的增量
+                    uint64_t dIn = curIn > bIn ? curIn - bIn : 0;
+                    uint64_t dOut = curOut > bOut ? curOut - bOut : 0;
+                    if (dIn || dOut) g_stats.AddLlmTokens(dIn, dOut);
+                }
+                // 引擎重启（since 变化）只重置基线，累计不清零
+                g_stats.SetEngBaseline(since, curIn, curOut);
+                d.llm_totals_ok = true;
+                d.llm_total_in = g_stats.LifetimeLlmIn();
+                d.llm_total_out = g_stats.LifetimeLlmOut();
+            }
+        }
+    }
 
     // 生成速度：生成中严格取实时值；空闲显示上一条请求的速度；其它状态 --
     if (d.llm_state == LLM_STATE_GENERATING) {
