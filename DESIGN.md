@@ -393,6 +393,8 @@ iscc 编译 `setup.iss`，产出 `dist\Monitor-Setup-<版本>.exe`。
     此后打开设置/历史窗口虽然成为前台窗口，Z 序却仍在面板下面，
     看起来像"子窗口开到主窗口后面"。排查时读 exstyle 确认
     （面板 `WS_EX_TOPMOST` 位被置上）；脚本抬层级后必须还原。
+    常量易混：`-1` 是 `HWND_TOPMOST`、`0` 才是 `HWND_TOP`、`-2` 是
+    `HWND_NOTOPMOST`——用 `-1` 抬完忘记还原即此坑（已踩两次）。
 
 ## 10. 验证方法
 
