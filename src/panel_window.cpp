@@ -314,9 +314,9 @@ void PanelWindow::CreateControls() {
         m_inst, nullptr);
     SendMessageW(m_btnClose, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 
-    // 版本号小字（灰色），便于确认当前安装的版本
+    // 版本号小字（灰色），放在按钮行内、历史统计右侧，便于确认当前安装版本
     HWND ver = CreateWindowW(L"STATIC", L"版本 " APP_VERSION_W,
-        WS_CHILD | WS_VISIBLE, leftPad, btnY + S(34), S(200), S(16),
+        WS_CHILD | WS_VISIBLE, leftPad + S(236), btnY + S(6), S(200), S(16),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_VER_LABEL)),
         m_inst, nullptr);
     SendMessageW(ver, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
@@ -366,7 +366,7 @@ void PanelWindow::MeasureLayout() {
         int rows = (kGroups[g].count + COLS - 1) / COLS;
         h += HEADER_H + rows * ROW_H + GROUP_GAP;
     }
-    h += 2 + 10 + 22 + 12 + 28 + S(34) + S(16) + 8;   // 分隔线+间距+自启行+间距+按钮行+版本行+底边距
+    h += 2 + 10 + 22 + 12 + 28 + 16;   // 分隔线+间距+自启行+间距+按钮行+底边距
     m_clientH = h;
 }
 
