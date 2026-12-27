@@ -118,6 +118,7 @@ void Config::Load() {
     g_config.autostart = ReadBool(L"general", L"autostart", false);
     g_config.cpu_temp_sidecar = ReadBool(L"general", L"cpu_temp_sidecar", true);
     g_config.show_panel_on_start = ReadBool(L"general", L"show_panel_on_start", true);
+    g_config.llm_api_url = ReadString(L"llm", L"api_url", L"http://127.0.0.1:8080");
 
     // ---- 任务栏显示项：顺序 + 勾选 ----
     std::wstring orderStr = ReadString(L"taskbar", L"order", L"");
@@ -231,6 +232,8 @@ static void SaveTo(const std::wstring& path) {
         g_config.cpu_temp_sidecar ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"general", L"show_panel_on_start",
         g_config.show_panel_on_start ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(L"llm", L"api_url",
+        g_config.llm_api_url.c_str(), path.c_str());
 
     WritePrivateProfileStringW(L"taskbar", L"enabled",
         g_config.taskbar_enabled ? L"1" : L"0", path.c_str());

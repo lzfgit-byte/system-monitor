@@ -29,6 +29,9 @@ static constexpr int ID_VAL_DISK_READ_TOTAL = 116; // 磁盘读取累计
 static constexpr int ID_VAL_DISK_WRITE_TOTAL = 117;// 磁盘写入累计
 static constexpr int ID_VAL_CPU_ENERGY = 118;      // CPU 能量累计
 static constexpr int ID_VAL_GPU_ENERGY = 119;      // GPU 能量累计
+static constexpr int ID_VAL_TOKS = 120;            // LLM 生成速度
+static constexpr int ID_VAL_PREFILL = 121;         // LLM 预填充速度
+static constexpr int ID_VAL_STATE = 122;           // LLM 生成状态
 
 // 任务栏显示项的勾选/排序/标题设置已移到独立设置窗口（settings_window）
 static constexpr int ID_CHK_AUTOSTART = 124;
@@ -40,37 +43,40 @@ static constexpr int ID_BTN_HISTORY = 143;
 static constexpr int ID_MENU_SHOW = 150;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
-static constexpr int CLIENT_H = 442;   // 6 行 × 3 列数据网格 + 曲线 + 基础设置
+static constexpr int CLIENT_H = 466;   // 7 行 × 3 列数据网格 + 曲线 + 基础设置
 static constexpr int ROW_H = 24;
 static constexpr int FIRST_ROW_Y = 14;
 static constexpr int COLS = 3;         // 一行三列
 static constexpr int GRAPH_H = 70;
 
 // ---- 数据行：标签与数值控件 ID（行优先排列，每行 3 列）----
-static const wchar_t* const kRowLabels[18] = {
+static const wchar_t* const kRowLabels[21] = {
     L"CPU 使用率", L"CPU 功率", L"CPU 风扇",
     L"CPU 温度", L"内存", L"下载",
     L"上传", L"磁盘占用", L"GPU 使用率",
     L"GPU 功率", L"GPU 风扇", L"GPU 显存",
-    L"GPU 温度", L"累计运行时长", L"磁盘读总量",
+    L"GPU 温度", L"生成速度", L"预填充速度",
+    L"生成状态", L"累计运行时长", L"磁盘读总量",
     L"磁盘写总量", L"CPU 能量消耗", L"GPU 能量消耗"
 };
-static const int kValueIds[18] = {
+static const int kValueIds[21] = {
     ID_VAL_CPU, ID_VAL_CPU_POWER, ID_VAL_CPU_FAN,
     ID_VAL_CPU_TEMP, ID_VAL_MEM, ID_VAL_DOWN,
     ID_VAL_UP, ID_VAL_DISK_USE, ID_VAL_GPU_USE,
     ID_VAL_GPU_POWER, ID_VAL_GPU_FAN, ID_VAL_VRAM,
-    ID_VAL_GPU_TEMP, ID_VAL_UPTIME, ID_VAL_DISK_READ_TOTAL,
+    ID_VAL_GPU_TEMP, ID_VAL_TOKS, ID_VAL_PREFILL,
+    ID_VAL_STATE, ID_VAL_UPTIME, ID_VAL_DISK_READ_TOTAL,
     ID_VAL_DISK_WRITE_TOTAL, ID_VAL_CPU_ENERGY, ID_VAL_GPU_ENERGY
 };
 
 // 宽度测量用的最坏值文本：保证数值变化时不会被裁切
-static const wchar_t* const kMeasureTexts[18] = {
+static const wchar_t* const kMeasureTexts[21] = {
     L"100 %", L"9999.9 W", L"99999 RPM",
     L"999 ℃", L"100 %   (128.0 GB / 128.0 GB)", L"9999.99 MB/s",
     L"9999.99 MB/s", L"100 %   (读 999.9 MB/s / 写 999.9 MB/s)", L"100 %",
     L"9999.9 W", L"99999 RPM", L"100 %   (128.0 GB / 128.0 GB)",
-    L"999 ℃", L"99999 天 23 小时", L"999999 GB",
+    L"999 ℃", L"99999.9 tok/s", L"99999.9 tok/s",
+    L"状态未知", L"99999 天 23 小时", L"999999 GB",
     L"9999 GB", L"9999.99 Wh", L"9999.99 Wh"
 };
 
@@ -185,7 +191,7 @@ void PanelWindow::CreateControls() {
     const int leftPad = S(16);
 
     // 数据网格：一行三列；列 X、标签宽、数值宽在 MeasureLayout 中实测
-    for (int i = 0; i < 18; ++i) {
+    for (int i = 0; i < 21; ++i) {
         int r = i / COLS;
         int c = i % COLS;
         int y = S(FIRST_ROW_Y + r * ROW_H);
@@ -204,7 +210,7 @@ void PanelWindow::CreateControls() {
     }
 
     // 分隔线
-    int sepY = S(FIRST_ROW_Y + 6 * ROW_H + 4);
+    int sepY = S(FIRST_ROW_Y + 7 * ROW_H + 4);
     HWND sep = CreateWindowW(L"STATIC", L"",
         WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
         leftPad, sepY, m_clientW - leftPad * 2, 2, m_hwnd, nullptr, m_inst, nullptr);
@@ -294,12 +300,12 @@ void PanelWindow::MeasureLayout() {
     SIZE ext{};
 
     int labelW = 0;
-    for (int i = 0; i < 18; ++i) {
+    for (int i = 0; i < 21; ++i) {
         GetTextExtentPoint32W(dc, kRowLabels[i], static_cast<int>(wcslen(kRowLabels[i])), &ext);
         labelW = std::max(labelW, static_cast<int>(ext.cx));
     }
     int valW[COLS] = {};
-    for (int i = 0; i < 18; ++i) {
+    for (int i = 0; i < 21; ++i) {
         GetTextExtentPoint32W(dc, kMeasureTexts[i], static_cast<int>(wcslen(kMeasureTexts[i])), &ext);
         valW[i % COLS] = std::max(valW[i % COLS], static_cast<int>(ext.cx));
     }
@@ -406,6 +412,11 @@ void PanelWindow::RefreshValues() {
         wcscpy_s(buf, L"--");
     }
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_CPU_FAN), buf);
+
+    // LLM 推理速度（Strata 本地服务）
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_TOKS), FormatTokRate(d.llm_tok_s).c_str());
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_PREFILL), FormatTokRate(d.llm_prefill_tok_s).c_str());
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_STATE), LlmStateText(d.llm_state));
 
     // 本次运行累计统计
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_UPTIME), FormatUptime(d.uptime_seconds).c_str());

@@ -15,6 +15,7 @@
 //   磁盘         ：PDH（占用率/读写速度）
 //   GPU          ：NVML（使用率/显存/温度/功率/风扇），PDH GPU Engine 兜底
 //   CPU 温度/功率/风扇：读取 cputemp.exe 辅助进程写入的共享文件
+//   LLM 生成速度 ：轮询 Strata 本地服务的 /metrics 端点（live.tok_s 等）
 // ============================================================
 
 #include "common.h"
@@ -45,6 +46,7 @@ private:
     void CollectGpu(MonitorData& d);
     void CollectCpuTemp(MonitorData& d);
     void CollectCpuPowerFan(MonitorData& d);
+    void CollectLLM(MonitorData& d);
 
     HANDLE m_thread = nullptr;
     HANDLE m_event = nullptr;    // 采样请求事件（自动复位）

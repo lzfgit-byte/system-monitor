@@ -93,6 +93,7 @@ monitor.exe（普通用户）                     cputemp.exe（提权，require
 | GPU 显存/温度/功率/风扇 | NVML `MemoryInfo` / `Temperature` / `PowerUsage` / `FanSpeed` | NVML 以 `LoadLibraryExW` 动态加载，函数指针按需获取，缺失时静默降级 |
 | CPU 温度/功率 | 辅助进程共享文件 | 见 §5 |
 | CPU 风扇 | 辅助进程共享文件（主板 SuperIO 传感器） | 见 §5.4 |
+| LLM 生成/预填充速度、状态 | WinHTTP 轮询本机推理服务 `/metrics`（地址为 `[llm] api_url`） | 只取 `metrics.live` 的 `tok_s`/`prefill_tok_s_mean`/`state`（定向字段扫描，不做完整 JSON 解析、不存正文）；生成中取实时速度，空闲回退最近一条请求的解码速度；服务未启动或地址留空显示 `--` |
 
 ### 4.2 共享文件协议（主程序 ↔ 辅助进程）
 
@@ -194,20 +195,20 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
 
 ### 6.1 桌面面板（panel_window.cpp）
 
-- 数据网格**一行三列**（18 项 6 行）：列 X、标签宽、数值宽在创建前由
+- 数据网格**一行三列**（21 项 7 行）：列 X、标签宽、数值宽在创建前由
   `MeasureLayout()` 用字体实测——标签列取最宽标签，数值列取每项**最坏值文本**
   （`kMeasureTexts`，如 "100 %   (读 999.9 MB/s / 写 999.9 MB/s)"）的宽度，
   保证数值随时间变化不裁切；客户区宽度自适应（96 DPI 下约 843 px），
   曲线区占满宽度、隐藏/退出按钮右对齐；
-- 前 13 格为实时数据（CPU 使用率/功率/风扇/温度、内存、下载/上传、磁盘占用、
-  GPU 使用率/功率/风扇/显存/温度），数值按硬件分组着色（CPU 系橙、GPU 系青、
-  温度红、风扇灰）；后 5 格为本次运行累计统计（运行时长、磁盘读/写总量、
-  CPU/GPU 能量消耗，见 §4.4）；
+- 前 16 格为实时数据（CPU 使用率/功率/风扇/温度、内存、下载/上传、磁盘占用、
+  GPU 使用率/功率/风扇/显存/温度、LLM 生成速度/预填充速度/生成状态），
+  数值按硬件分组着色（CPU 系橙、GPU 系青、温度红、风扇灰）；
+  后 5 格为本次运行累计统计（运行时长、磁盘读/写总量、CPU/GPU 能量消耗，见 §4.4）；
 - 两条历史曲线（GDI 绘制，白底点线网格）：CPU 使用率（固定 0–100 刻度）、
   网速（自动刻度，下限 64 KB/s 防抖动），右上角绘制当前值/峰值信息；
 - 设置区：开机自启 + 刷新间隔下拉 + **任务栏设置**按钮（打开独立设置窗口）+
   隐藏到托盘/退出按钮；任务栏显示项的勾选/排序/标题等设置全部在设置窗口中
-  （面板因此变矮，CLIENT_H 736 → 610）；
+  （面板因此变矮；网格扩到 7 行后 CLIENT_H 现为 466）；
 - 关闭按钮 = 隐藏到托盘（退出需用按钮或托盘右键菜单）；
 - 面板不使用 `WS_EX_COMPOSITED`（Win11 合成样式下子控件会残留重影），
   改为曲线区重绘时跳过背景擦除（WM_ERASEBKGND 对纯曲线更新返回 1）防闪烁；
@@ -279,13 +280,15 @@ show_panel_on_start=1
 [taskbar]
 enabled=1
 font_size=15
-order=down,up,cpu,...        ; 全部 15 项 ID 的展示顺序（用户可任意排序）
+order=down,up,cpu,...        ; 全部 18 项 ID 的展示顺序（用户可任意排序）
 shown=down,up,cpu,mem        ; 勾选显示的项 ID 列表
 [labels]
 <id>=                        ; 每项自定义标题，空 = 默认标题
 [detail]
 lines=5                      ; 悬浮详情模板行数（0–32）
 line_1=CPU: $cpu 温度 $cputemp ...
+[llm]
+api_url=http://127.0.0.1:8080 ; LLM 推理服务地址，留空 = 不监控生成速度
 ```
 
 旧版本（`item_*` 布尔键）自动迁移：已勾选项排前（保持旧展示顺序）、
@@ -307,7 +310,7 @@ line_1=CPU: $cpu 温度 $cputemp ...
 
 `build.bat`（MSVC x64）：`vcvarsall x64` → `rc.exe` 编译
 `src/monitor.rc`（清单 + 图标资源）→ `cl /W3 /O2 /MT /EHsc /std:c++17 /utf-8`
-→ 链接 `user32 gdi32 shell32 advapi32 iphlpapi pdh comctl32`，
+→ 链接 `user32 gdi32 shell32 advapi32 iphlpapi pdh comctl32 winhttp`，
 `/SUBSYSTEM:WINDOWS`。输出 `build\monitor.exe`。
 
 注意：`build.bat` 必须保持 **ASCII + CRLF**（cmd 解析）；源文件含中文，

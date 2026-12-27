@@ -53,6 +53,12 @@ struct MonitorData {
     int gpu_fan_rpm = -1;
     int cpu_fan_rpm = -1;
 
+    // LLM 推理（轮询 Strata 本地服务 /metrics；-1/未知 = 不可用）
+    bool llm_available = false;        // 本轮成功读到 /metrics 的 live 数据
+    double llm_tok_s = -1;             // 生成速度 tok/s（仅生成中有效）
+    double llm_prefill_tok_s = -1;     // 预填充速度 tok/s（仅读取中有效）
+    int llm_state = -1;                // LlmState 枚举值
+
     // 本次运行累计统计（从启动到现在）
     // 跨会话累计统计（从安装以来，持久化于 daily_stats.txt）
     uint64_t uptime_seconds = 0;          // 累计活跃时长（秒）
@@ -81,7 +87,21 @@ enum TaskItemId {
     ITEM_GPU_FAN,        // GPU 风扇转速
     ITEM_VRAM,           // GPU 显存
     ITEM_GPU_TEMP,       // GPU 温度
+    ITEM_TOKS,           // LLM 生成速度
+    ITEM_PREFILL,        // LLM 预填充速度
+    ITEM_STATE,          // LLM 生成状态
     ITEM_COUNT
+};
+
+// llm_state 字段取值
+enum LlmState {
+    LLM_STATE_UNKNOWN = -1,   // 服务不可达或未加载模型
+    LLM_STATE_IDLE = 0,       // 空闲
+    LLM_STATE_GENERATING = 1, // 生成中
+    LLM_STATE_READING = 2,    // 读取（预填充）中
+    LLM_STATE_LOADING = 3,    // 载入模型中
+    LLM_STATE_UNLOADING = 4,  // 释放模型中
+    LLM_STATE_OTHER = 5,      // 其它状态
 };
 
 struct TaskItemInfo {
@@ -132,6 +152,8 @@ std::wstring FormatSpeed(uint64_t bytesPerSec);   // 例如 "1.25 MB/s"
 std::wstring FormatSizeMb(uint64_t mb);           // 例如 "14.2 GB"
 std::wstring FormatTemp(int tempC);               // 例如 "42 ℃"，不可用时 "--"
 std::wstring FormatUptime(uint64_t seconds);      // 例如 "3 天 5 小时"，自动选单位
+std::wstring FormatTokRate(double tokS);          // 例如 "90.2 tok/s"，不可用时 "--"
+const wchar_t* LlmStateText(int state);           // 中文状态文本，未知时 "--"
 
 const wchar_t* AppDisplayName();                  // "系统监控"
 std::wstring AppDataDir();                        // %APPDATA%\Monitor

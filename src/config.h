@@ -14,6 +14,7 @@ struct AppConfig {
     bool autostart = false;            // 开机自动启动
     bool cpu_temp_sidecar = true;      // 启动 CPU 温度辅助进程 cputemp.exe
     bool show_panel_on_start = true;   // 启动时显示面板
+    std::wstring llm_api_url = L"http://127.0.0.1:8080"; // LLM 服务地址（留空 = 不监控）
 
     // 任务栏显示项自定义（索引均为规范项 0..ITEM_COUNT-1）
     std::vector<int> itemOrder;            // 展示顺序：全部项目，用户可任意排序

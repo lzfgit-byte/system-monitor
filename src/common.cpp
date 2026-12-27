@@ -83,6 +83,25 @@ std::wstring FormatUptime(uint64_t seconds) {
     return buf;
 }
 
+std::wstring FormatTokRate(double tokS) {
+    if (tokS < 0) return L"--";
+    wchar_t buf[48];
+    swprintf(buf, 48, L"%.1f tok/s", tokS);
+    return buf;
+}
+
+const wchar_t* LlmStateText(int state) {
+    switch (state) {
+    case LLM_STATE_IDLE:       return L"空闲";
+    case LLM_STATE_GENERATING: return L"生成中";
+    case LLM_STATE_READING:    return L"读取中";
+    case LLM_STATE_LOADING:    return L"载入中";
+    case LLM_STATE_UNLOADING:  return L"释放中";
+    case LLM_STATE_OTHER:      return L"状态未知";
+    default:                   return L"--";
+    }
+}
+
 const wchar_t* AppDisplayName() {
     return L"系统监控";
 }
@@ -138,6 +157,9 @@ const TaskItemInfo kTaskItems[ITEM_COUNT] = {
     { L"gpufan",    L"GPU 风扇",    L"GPU风扇" },
     { L"vram",      L"GPU 显存",    L"显存" },
     { L"gputemp",   L"GPU 温度",    L"GPU温" },
+    { L"toks",      L"生成速度",    L"生成" },
+    { L"prefill",   L"预填充速度",  L"预填充" },
+    { L"state",     L"生成状态",    L"状态" },
 };
 
 int FindTaskItemById(const std::wstring& id) {
@@ -196,6 +218,9 @@ std::wstring TaskItemValue(int item, const MonitorData& d) {
         else wcscpy_s(buf, L"--");
         return buf;
     case ITEM_GPU_TEMP: return FormatTemp(d.gpu_temp);
+    case ITEM_TOKS:    return FormatTokRate(d.llm_tok_s);
+    case ITEM_PREFILL: return FormatTokRate(d.llm_prefill_tok_s);
+    case ITEM_STATE:   return LlmStateText(d.llm_state);
     }
     return L"--";
 }
@@ -250,6 +275,7 @@ const std::vector<std::wstring>& DefaultDetailTemplate() {
         L"网络: ↓ $down   ↑ $up",
         L"磁盘: $diskusage   读 $diskread   写 $diskwrite",
         L"GPU: $gpu   温度 $gputemp   功率 $gpupower   风扇 $gpufan   显存 $vram",
+        L"LLM: $state   生成 $toks   预填充 $prefill",
     };
     return lines;
 }

@@ -55,6 +55,7 @@ private:
     HWND m_chkEnable = nullptr;
     HWND m_editFont = nullptr;
     HWND m_editPath = nullptr;   // 当前生效的配置文件路径（只读显示）
+    HWND m_editLlm = nullptr;    // LLM 服务地址（可编辑）
     Row m_rows[ITEM_COUNT];
     HWND m_lblOdd = nullptr;
     HWND m_lblHint1 = nullptr;

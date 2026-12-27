@@ -24,17 +24,19 @@ static constexpr int ID_RESTORE = 310;
 static constexpr int ID_CLOSE = 311;
 static constexpr int ID_BROWSE = 312;
 static constexpr int ID_EXPORT = 313;
+static constexpr int ID_LLM_EDIT = 314;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 static constexpr int CLIENT_W = 460;
-static constexpr int CLIENT_H = 728;
+static constexpr int CLIENT_H = 838;
 static constexpr int X = 16;
 static constexpr int ROW_H = 26;
 static constexpr int FIRST_ROW_Y = 64;
-static constexpr int DETAIL_CAP_Y = 482;
-static constexpr int DETAIL_EDIT_Y = 542;
-static constexpr int PATH_ROW_Y = 654;
-static constexpr int BTN_Y = 684;
+static constexpr int DETAIL_CAP_Y = 560;   // 项目行 15→18 项后整体下移
+static constexpr int DETAIL_EDIT_Y = 620;
+static constexpr int LLM_ROW_Y = 736;
+static constexpr int PATH_ROW_Y = 768;
+static constexpr int BTN_Y = 798;
 
 #define S(v) MulDiv((v), m_scalePct, 100)
 
@@ -217,7 +219,7 @@ void SettingsWindow::CreateControls() {
     SendMessageW(m_lblHint1, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
 
     m_lblHint2 = CreateWindowW(L"STATIC",
-        L"$diskusage $diskread $diskwrite $gpu $gpupower $gpufan $vram $gputemp",
+        L"$diskusage $diskread $diskwrite $gpu $gpupower $gpufan $vram $gputemp $toks $prefill $state",
         WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y + 38), S(430), S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(m_lblHint2, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
@@ -228,6 +230,19 @@ void SettingsWindow::CreateControls() {
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_DETAIL)),
         m_inst, nullptr);
     SendMessageW(m_editDetail, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    // LLM 服务地址（Strata 本地推理服务的 HTTP 地址；留空 = 不监控生成速度）
+    HWND llmLbl = CreateWindowW(L"STATIC", L"LLM 地址:",
+        WS_CHILD | WS_VISIBLE, S(X), S(LLM_ROW_Y + 4), S(64), S(20),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(llmLbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_editLlm = CreateWindowW(L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+        S(84), S(LLM_ROW_Y), S(360), S(24),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LLM_EDIT)),
+        m_inst, nullptr);
+    SendMessageW(m_editLlm, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
     // 配置文件路径行：只读显示 + 浏览（更改保存位置）+ 导出（另存副本）
     HWND pathLbl = CreateWindowW(L"STATIC", L"配置文件:",
@@ -306,6 +321,8 @@ void SettingsWindow::RefreshFromConfig() {
         detail += cfg.detailLines[i];
     }
     SetWindowTextW(m_editDetail, detail.c_str());
+
+    SetWindowTextW(m_editLlm, cfg.llm_api_url.c_str());
 
     SetWindowTextW(m_editPath, Config::ConfigPath().c_str());
 
@@ -424,6 +441,19 @@ void SettingsWindow::OnCommand(int ctrlId, int notify) {
         if (cfg.detailLines.size() > 32) cfg.detailLines.resize(32);
         Config::Save();
         if (g_hover.IsVisible()) g_hover.RefreshContent(g_taskbar.Hwnd());
+        return;
+    }
+
+    // LLM 服务地址
+    if (ctrlId == ID_LLM_EDIT && notify == EN_CHANGE && !m_syncing) {
+        wchar_t buf[512] = {};
+        GetWindowTextW(m_editLlm, buf, 512);
+        // 去除首尾空白
+        size_t a = 0, b = wcslen(buf);
+        while (a < b && (buf[a] == L' ' || buf[a] == L'\t')) ++a;
+        while (b > a && (buf[b - 1] == L' ' || buf[b - 1] == L'\t')) --b;
+        cfg.llm_api_url.assign(buf + a, b - a);
+        Config::Save();   // 采集线程每轮读取配置，立即生效
         return;
     }
 

@@ -2,11 +2,14 @@
 #include "config.h"
 #include "stats_store.h"
 #include <iphlpapi.h>
+#include <winhttp.h>
 #include <map>
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 
 #pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "winhttp.lib")
 
 Collector g_collector;
 
@@ -73,6 +76,7 @@ void Collector::CollectAll() {
     CollectGpu(d);
     CollectCpuTemp(d);
     CollectCpuPowerFan(d);
+    CollectLLM(d);
 
     // 跨会话累计统计：按采样间隔积分后交给统计存储（按天 + 终身）
     ULONGLONG nowMs = GetTickCount64();
@@ -378,5 +382,181 @@ void Collector::CollectCpuPowerFan(MonitorData& d) {
     double f = 0;
     if (ReadSharedValue(CpuFanFilePath(), f) && f > 0 && f < 30000) {
         d.cpu_fan_rpm = static_cast<int>(f + 0.5);
+    }
+}
+
+// ============================================================
+// LLM 生成速度（轮询 Strata 本地服务的 /metrics 端点）
+// ============================================================
+//
+// 只取 metrics.live 里的 tok_s / prefill_tok_s_mean / state，
+// 以及 metrics.requests[0] 的兜底速度。不保存任何请求正文。
+// 服务未启动或字段缺失时保持 -1（界面显示 "--"）。
+
+namespace {
+
+// 在 JSON 文本的 [from, end) 范围内查找一个键的数值（宽松扫描：找到键后读其后的数字）。
+// metrics 结构固定且字段名唯一，无需完整解析器。
+bool FindNumberField(const std::string& json, size_t from, const std::string& key, double& out) {
+    size_t pos = from;
+    const std::string quoted = "\"" + key + "\"";
+    while ((pos = json.find(quoted, pos)) != std::string::npos) {
+        pos += quoted.size();
+        // 跳过空白，期望冒号
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
+                                     json[pos] == '\r' || json[pos] == '\n')) ++pos;
+        if (pos >= json.size() || json[pos] != ':') continue;   // 只是字符串值，不是键
+        ++pos;
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
+                                     json[pos] == '\r' || json[pos] == '\n')) ++pos;
+        if (pos < json.size() && json[pos] == 'n') { ++pos; continue; }       // null
+        char* end = nullptr;
+        double v = strtod(json.c_str() + pos, &end);
+        if (end != json.c_str() + pos) {
+            out = v;
+            return true;
+        }
+        pos = static_cast<size_t>(end - json.c_str());
+    }
+    return false;
+}
+
+// 查找一个键的字符串值（如 state）
+bool FindStringField(const std::string& json, size_t from, const std::string& key, std::string& out) {
+    size_t pos = from;
+    const std::string quoted = "\"" + key + "\"";
+    while ((pos = json.find(quoted, pos)) != std::string::npos) {
+        pos += quoted.size();
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
+                                     json[pos] == '\r' || json[pos] == '\n')) ++pos;
+        if (pos >= json.size() || json[pos] != ':') continue;   // 只是字符串值，不是键
+        ++pos;
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
+                                     json[pos] == '\r' || json[pos] == '\n')) ++pos;
+        if (pos < json.size() && json[pos] == '"') {
+            ++pos;
+            size_t start = pos;
+            while (pos < json.size() && json[pos] != '"') ++pos;
+            out.assign(json, start, pos - start);
+            return true;
+        }
+    }
+    return false;
+}
+
+int MapLlmState(const std::string& s) {
+    if (s == "idle") return LLM_STATE_IDLE;
+    if (s == "generating") return LLM_STATE_GENERATING;
+    if (s == "reading" || s == "prefill") return LLM_STATE_READING;
+    if (s == "loading") return LLM_STATE_LOADING;
+    if (s == "unloading") return LLM_STATE_UNLOADING;
+    return LLM_STATE_OTHER;
+}
+
+// 同步 GET 一个 URL，返回响应正文；失败返回空串。
+bool HttpGet(const std::wstring& url, std::string& body) {
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof(uc);
+    wchar_t host[256] = {};
+    wchar_t path[512] = {};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = 256;
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = 512;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return false;
+    if (uc.nScheme != INTERNET_SCHEME_HTTP && uc.nScheme != INTERNET_SCHEME_HTTPS) return false;
+
+    HINTERNET session = WinHttpOpen(L"MonitorApp/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return false;
+
+    INTERNET_PORT port = uc.nPort;
+    if (port == 0) port = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? 443 : 80;
+
+    HINTERNET connect = WinHttpConnect(session, host, port, 0);
+    if (!connect) { WinHttpCloseHandle(session); return false; }
+
+    HINTERNET request = WinHttpOpenRequest(connect, L"GET", path,
+        nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+    if (!request) { WinHttpCloseHandle(connect); WinHttpCloseHandle(session); return false; }
+
+    WinHttpSetTimeouts(request, 1500, 1500, 1500, 3000);
+
+    bool ok = false;
+    if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(request, nullptr)) {
+        DWORD status = 0, size = sizeof(status);
+        if (WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX) &&
+            status == 200) {
+            for (;;) {
+                DWORD avail = 0;
+                if (!WinHttpQueryDataAvailable(request, &avail)) break;
+                if (avail == 0) break;
+                char buf[4096];
+                DWORD read = 0;
+                if (avail > sizeof(buf)) avail = static_cast<DWORD>(sizeof(buf));
+                if (!WinHttpReadData(request, buf, avail, &read) || read == 0) break;
+                body.append(buf, read);
+                if (body.size() > 256 * 1024) break;   // 上限 256 KB
+            }
+            ok = !body.empty();
+        }
+    }
+
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connect);
+    WinHttpCloseHandle(session);
+    return ok;
+}
+
+}  // namespace
+
+void Collector::CollectLLM(MonitorData& d) {
+    std::wstring base = Config::Get().llm_api_url;
+    if (base.empty()) return;   // 留空 = 不监控
+
+    // 容错：没写协议头时补 http://
+    if (base.rfind(L"http://", 0) != 0 && base.rfind(L"https://", 0) != 0) {
+        base.insert(0, L"http://");
+    }
+
+    std::string body;
+    if (!HttpGet(base + L"/metrics", body)) return;   // 服务未启动：显示 "--"
+
+    // 定位 live 对象后在其作用域内查找，避免匹配其它位置的同名键
+    const std::string liveKey = "\"live\"";
+    size_t found = body.find(liveKey);
+    if (found == std::string::npos) return;
+    size_t livePos = found + liveKey.size();
+
+    std::string state;
+    if (!FindStringField(body, livePos, "state", state)) return;
+
+    double tok = -1, prefill = -1, lastDecode = -1;
+    bool hasTok = FindNumberField(body, livePos, "tok_s", tok);
+    bool hasPrefill = FindNumberField(body, livePos, "prefill_tok_s_mean", prefill);
+    // 空闲回退：最近一条完成请求的解码速度（requests[0] 为最新）
+    bool hasLast = FindNumberField(body, 0, "decode_tok_s", lastDecode);
+
+    d.llm_available = true;
+    d.llm_state = MapLlmState(state);
+
+    // 生成速度：生成中严格取实时值；空闲显示上一条请求的速度；其它状态 --
+    if (d.llm_state == LLM_STATE_GENERATING) {
+        d.llm_tok_s = (hasTok && tok >= 0) ? tok : -1;
+    } else if (d.llm_state == LLM_STATE_IDLE) {
+        d.llm_tok_s = (hasLast && lastDecode >= 0) ? lastDecode : -1;
+    } else {
+        d.llm_tok_s = -1;
+    }
+
+    // 预填充速度：仅读取（预填充）与生成中有意义
+    if ((d.llm_state == LLM_STATE_READING || d.llm_state == LLM_STATE_GENERATING)
+        && hasPrefill && prefill >= 0) {
+        d.llm_prefill_tok_s = prefill;
+    } else {
+        d.llm_prefill_tok_s = -1;
     }
 }
