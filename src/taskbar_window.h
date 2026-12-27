@@ -43,6 +43,8 @@ private:
     LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam);
 
     void EnsureTaskbar();         // 任务栏句柄失效时重建窗口
+    void UpdateFullscreenVisibility(); // 全屏应用覆盖任务栏所在屏幕时隐藏读窗
+    bool IsFullscreenActive() const;   // 探测是否有顶层窗口完整覆盖任务栏所在屏幕
     void RebuildLayout();         // 组装文本、测量宽度、计算位置
     void ApplyPosition(int x, int y, int w, int h);
     void OnPaint();
@@ -57,6 +59,7 @@ private:
     RECT m_taskbarRect = {};
     RECT m_trayRect = {};
     bool m_embedded = false;
+    bool m_fsHidden = false;      // 因全屏应用而隐藏（退出全屏后恢复）
 
     int m_width = 200;
     int m_height = 30;
