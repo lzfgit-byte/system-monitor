@@ -56,8 +56,30 @@ static IEnumerable<IHardware> Flatten(IHardware root)
     }
 }
 
+// 启动者（monitor.exe）的 PID：它消失后辅助进程自行退出。辅助进程是提权
+// 进程，中等完整性级别的主程序/安装程序无法用 TerminateProcess/taskkill 杀它，
+// 残留会锁住 DLL 导致升级安装 DeleteFile 失败（错误代码 5），故自杀兜底
+int parentPid = 0;
+foreach (var a in args)
+{
+    if (int.TryParse(a, out int p)) { parentPid = p; break; }
+}
+
+static bool LauncherAlive(int pid)
+{
+    if (pid <= 0) return true;
+    try
+    {
+        using var proc = System.Diagnostics.Process.GetProcessById(pid);
+        return !proc.HasExited;
+    }
+    catch { return false; }
+}
+
 while (true)
 {
+    if (!LauncherAlive(parentPid)) return 0;   // 启动者已退出：自行关闭，不残留
+
     float temp = -1;
     float power = -1;
     float fan = -1;

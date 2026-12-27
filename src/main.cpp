@@ -107,6 +107,9 @@ static void StartCpuTempSidecar() {
     sei.cbSize = sizeof(sei);
     sei.lpVerb = L"runas";
     sei.lpFile = exe.c_str();
+    // 传启动者 PID：辅助进程据此自查存活、随主程序退出而自关闭
+    std::wstring param = std::to_wstring(GetCurrentProcessId());
+    sei.lpParameters = param.c_str();
     sei.nShow = SW_HIDE;
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;
     if (ShellExecuteExW(&sei)) {

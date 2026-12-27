@@ -64,6 +64,22 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "立即运行{#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// 提取文件前停掉正在运行的主程序（同完整性级别，taskkill 有效），并等待提权的
+// 辅助进程发现启动者已消失而自行退出，避免其 DLL 被占用导致 DeleteFile 错误 5
+function PrepareToInstall(var NeedsRestart: Boolean): Boolean;
+var
+  ResultCode: Integer;
+  t0: Cardinal;
+begin
+  Result := True;
+  Exec(ExpandConstant('{sys\taskkill.exe}'), '/F /IM monitor.exe', '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys\taskkill.exe}'), '/F /IM cputemp.exe', '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  t0 := GetTickCount;
+  while GetTickCount - t0 < 2500 do ;   // 给辅助进程自退出留时间
+end;
+
 // 开机自启：写 HKCU Run，与程序内设置同键同格式（带引号路径）
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
