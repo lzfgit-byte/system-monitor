@@ -77,10 +77,12 @@ void StatsStore::Load() {
 
             if (line[0] == 'D') {
                 char date[32] = {};
-                unsigned long long r = 0, w = 0, u = 0;
+                unsigned long long r = 0, w = 0, u = 0, ti = 0, to = 0;
                 double c = 0, g = 0;
-                if (sscanf(line.c_str(), "D %31s %llu %llu %lf %lf %llu",
-                    date, &r, &w, &c, &g, &u) == 6) {
+                // 新版 8 字段；旧版 6 字段（无 token）按 0 处理
+                int got = sscanf(line.c_str(), "D %31s %llu %llu %lf %lf %llu %llu %llu",
+                    date, &r, &w, &c, &g, &u, &ti, &to);
+                if (got >= 6) {
                     DayRecord rec;
                     rec.date = AtoW(date);
                     rec.disk_read = r;
@@ -88,6 +90,7 @@ void StatsStore::Load() {
                     rec.cpu_wh = c;
                     rec.gpu_wh = g;
                     rec.uptime = u;
+                    if (got >= 8) { rec.tok_in = ti; rec.tok_out = to; }
                     m_days.push_back(rec);
                 }
             } else if (line[0] == 'H') {
@@ -167,8 +170,9 @@ void StatsStore::Flush() {
     char line[256];
     for (const auto& rec : m_days) {
         std::string d = WtoA(rec.date);
-        snprintf(line, sizeof(line), "D %s %llu %llu %.3f %.3f %llu\n",
-            d.c_str(), rec.disk_read, rec.disk_write, rec.cpu_wh, rec.gpu_wh, rec.uptime);
+        snprintf(line, sizeof(line), "D %s %llu %llu %.3f %.3f %llu %llu %llu\n",
+            d.c_str(), rec.disk_read, rec.disk_write, rec.cpu_wh, rec.gpu_wh,
+            rec.uptime, rec.tok_in, rec.tok_out);
         out += line;
     }
 
@@ -222,12 +226,17 @@ DayRecord& StatsStore::DayRef(const std::wstring& date) {
     return m_days.back();
 }
 
-void StatsStore::Add(uint64_t read, uint64_t write, double cpuWh, double gpuWh, uint64_t activeSec) {
+// 今天的日期字符串（ISO 格式，与文件记录一致）
+static std::wstring TodayDateStr() {
     SYSTEMTIME st{};
     GetLocalTime(&st);
     char dateBuf[16];
     snprintf(dateBuf, sizeof(dateBuf), "%04d-%02d-%02d", st.wYear, st.wMonth, st.wDay);
-    std::wstring day = AtoW(dateBuf);
+    return AtoW(dateBuf);
+}
+
+void StatsStore::Add(uint64_t read, uint64_t write, double cpuWh, double gpuWh, uint64_t activeSec) {
+    std::wstring day = TodayDateStr();
 
     DayRecord& rec = DayRef(day);
     rec.disk_read += read;
@@ -241,4 +250,13 @@ void StatsStore::Add(uint64_t read, uint64_t write, double cpuWh, double gpuWh, 
     m_life_cpu += cpuWh;
     m_life_gpu += gpuWh;
     m_life_uptime += activeSec;
+}
+
+// token 增量：终身累计（llm_tokens.txt）+ 当天按天聚合（daily_stats.txt）
+void StatsStore::AddLlmTokens(uint64_t in, uint64_t out) {
+    m_llm_in += in;
+    m_llm_out += out;
+    DayRecord& rec = DayRef(TodayDateStr());
+    rec.tok_in += in;
+    rec.tok_out += out;
 }

@@ -11,7 +11,7 @@ static constexpr int ID_CLOSE = 401;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 static constexpr int CLIENT_W = 720;
-static constexpr int CLIENT_H = 360;
+static constexpr int CLIENT_H = 480;
 static constexpr int X = 16;
 static constexpr int GRAPH_W = 688;
 static constexpr int GRAPH_H = 110;
@@ -19,8 +19,10 @@ static constexpr int DISK_CAP_Y = 14;
 static constexpr int DISK_GRAPH_Y = 32;
 static constexpr int ENERGY_CAP_Y = 150;
 static constexpr int ENERGY_GRAPH_Y = 168;
-static constexpr int LIFE_Y = 288;
-static constexpr int BTN_Y = 316;
+static constexpr int TOKEN_CAP_Y = 286;
+static constexpr int TOKEN_GRAPH_Y = 304;
+static constexpr int LIFE_Y = 424;
+static constexpr int BTN_Y = 452;
 
 #define S(v) MulDiv((v), m_scalePct, 100)
 
@@ -125,6 +127,13 @@ void HistoryWindow::CreateControls() {
     SendMessageW(energyCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
 
     m_energyRect = { S(X), S(ENERGY_GRAPH_Y), S(X + GRAPH_W), S(ENERGY_GRAPH_Y + GRAPH_H) };
+
+    HWND tokenCap = CreateWindowW(L"STATIC", L"LLM 每日 token（输入/输出）　紫=输入　绿=输出",
+        WS_CHILD | WS_VISIBLE, S(X), S(TOKEN_CAP_Y), S(GRAPH_W), S(16),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(tokenCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
+
+    m_tokenRect = { S(X), S(TOKEN_GRAPH_Y), S(X + GRAPH_W), S(TOKEN_GRAPH_Y + GRAPH_H) };
 
     m_lblLife = CreateWindowW(L"STATIC", L"",
         WS_CHILD | WS_VISIBLE, S(X), S(LIFE_Y), S(GRAPH_W), S(20),
@@ -311,17 +320,20 @@ void HistoryWindow::DrawCharts(HDC dc) {
     if (n > 30) n = 30;
 
     // 每日数据（换算为显示单位）
-    double rd[30] = {}, wr[30] = {}, ce[30] = {}, ge[30] = {};
-    double maxR = 0, maxW = 0, maxC = 0, maxG = 0;
+    double rd[30] = {}, wr[30] = {}, ce[30] = {}, ge[30] = {}, ti[30] = {}, to[30] = {};
+    double maxR = 0, maxW = 0, maxC = 0, maxG = 0, maxT = 0;
     for (int i = 0; i < n; ++i) {
         rd[i] = days[i].disk_read / 1073741824.0;
         wr[i] = days[i].disk_write / 1073741824.0;
         ce[i] = days[i].cpu_wh;
         ge[i] = days[i].gpu_wh;
+        ti[i] = static_cast<double>(days[i].tok_in);
+        to[i] = static_cast<double>(days[i].tok_out);
         maxR = std::max(maxR, rd[i]);
         maxW = std::max(maxW, wr[i]);
         maxC = std::max(maxC, ce[i]);
         maxG = std::max(maxG, ge[i]);
+        maxT = std::max(maxT, std::max(ti[i], to[i]));
     }
     double maxDisk = std::max(maxR, maxW);
     if (maxDisk < 0.1) maxDisk = 0.1;
@@ -329,6 +341,9 @@ void HistoryWindow::DrawCharts(HDC dc) {
     double maxEnergy = std::max(maxC, maxG);
     if (maxEnergy < 0.1) maxEnergy = 0.1;
     maxEnergy *= 1.1;
+    double maxTok = maxT;
+    if (maxTok < 1) maxTok = 1;
+    maxTok *= 1.1;
 
     PrepareGraphArea(dc, m_diskRect);
     DrawDayBars(dc, m_diskRect, rd, wr, n, maxDisk,
@@ -339,6 +354,11 @@ void HistoryWindow::DrawCharts(HDC dc) {
     DrawDayBars(dc, m_energyRect, ce, ge, n, maxEnergy,
         RGB(200, 120, 0), RGB(0, 130, 130), m_fontSmall, m_scalePct);
     DrawDayTicks(dc, m_energyRect, days, n, m_fontSmall);
+
+    PrepareGraphArea(dc, m_tokenRect);
+    DrawDayBars(dc, m_tokenRect, ti, to, n, maxTok,
+        RGB(150, 80, 200), RGB(60, 160, 60), m_fontSmall, m_scalePct);
+    DrawDayTicks(dc, m_tokenRect, days, n, m_fontSmall);
 
     // 安装以来终身累计
     wchar_t buf[256];

@@ -3,8 +3,8 @@
 // 跨会话累计统计存储：按天聚合，保留最近 30 天
 //
 // 文件 %APPDATA%\Monitor\daily_stats.txt（纯 ASCII 行文本）：
-//   D <日期> <磁盘读字节> <磁盘写字节> <CPU Wh> <GPU Wh> <活跃秒>
-//   H <日期> <小时0-23> <磁盘读字节> <磁盘写字节> <CPU Wh> <GPU Wh>
+//   D <日期> <磁盘读字节> <磁盘写字节> <CPU Wh> <GPU Wh> <活跃秒> <token输入> <token输出>
+//   （旧版 6 字段行兼容读取，token 记 0）
 //
 // LLM 累计 token 单独持久化（不受 30 天清理影响，真正"安装以来"）：
 //   %APPDATA%\Monitor\llm_tokens.txt：
@@ -28,6 +28,8 @@ struct DayRecord {
     double cpu_wh = 0;
     double gpu_wh = 0;
     uint64_t uptime = 0;               // 当天累计活跃秒
+    uint64_t tok_in = 0;               // 当天累计输入 token
+    uint64_t tok_out = 0;              // 当天累计输出 token
 };
 
 class StatsStore {
@@ -47,7 +49,7 @@ public:
     // LLM 累计 token（安装以来持久化，跨会话）
     uint64_t LifetimeLlmIn() const { return m_llm_in; }
     uint64_t LifetimeLlmOut() const { return m_llm_out; }
-    void AddLlmTokens(uint64_t in, uint64_t out) { m_llm_in += in; m_llm_out += out; }
+    void AddLlmTokens(uint64_t in, uint64_t out);   // 终身累计 + 当天按天聚合
 
     // 引擎 totals 基线（启动时从文件恢复；采集端每轮更新并随 Flush 回写）
     bool HasEngBaseline(double& since, uint64_t& in, uint64_t& out) const;
