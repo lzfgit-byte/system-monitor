@@ -110,8 +110,14 @@ static void StartCpuTempSidecar() {
     sei.cbSize = sizeof(sei);
     sei.lpVerb = L"runas";
     sei.lpFile = exe.c_str();
-    // 传启动者 PID：辅助进程据此自查存活、随主程序退出而自关闭
+    // 传启动者 PID + 创建时间：辅助进程据此自查存活、随主程序退出而自关闭；
+    // 带创建时间是为了防主进程退出后 PID 被其它进程复用、辅助进程误判存活而残留
     std::wstring param = std::to_wstring(GetCurrentProcessId());
+    FILETIME ct{};
+    if (GetProcessTimes(GetCurrentProcess(), nullptr, nullptr, &ct, nullptr)) {
+        ULONGLONG v = (static_cast<ULONGLONG>(ct.dwHighDateTime) << 32) | ct.dwLowDateTime;
+        param += L":" + std::to_wstring(v);
+    }
     sei.lpParameters = param.c_str();
     sei.nShow = SW_HIDE;
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;

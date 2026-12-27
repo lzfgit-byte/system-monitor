@@ -56,29 +56,43 @@ static IEnumerable<IHardware> Flatten(IHardware root)
     }
 }
 
-// 启动者（monitor.exe）的 PID：它消失后辅助进程自行退出。辅助进程是提权
+// 启动者（monitor.exe）的 PID + 创建时间：它消失后辅助进程自行退出。辅助进程是提权
 // 进程，中等完整性级别的主程序/安装程序无法用 TerminateProcess/taskkill 杀它，
-// 残留会锁住 DLL 导致升级安装 DeleteFile 失败（错误代码 5），故自杀兜底
+// 残留会锁住 DLL 导致升级安装 DeleteFile 失败（错误代码 5），故自杀兜底。
+// 创建时间一并校验：主进程退出后 PID 可能被其它进程复用，只查 PID 存在会误判
+// "启动者还活着"而永久残留
 int parentPid = 0;
+ulong parentCt = 0;
 foreach (var a in args)
 {
-    if (int.TryParse(a, out int p)) { parentPid = p; break; }
+    int colon = a.IndexOf(':');
+    if (colon > 0 && int.TryParse(a.Substring(0, colon), out int p) &&
+        ulong.TryParse(a.Substring(colon + 1), out ulong ct))
+    {
+        parentPid = p;
+        parentCt = ct;
+        break;
+    }
+    if (int.TryParse(a, out int p2)) { parentPid = p2; break; }
 }
 
-static bool LauncherAlive(int pid)
+static bool LauncherAlive(int pid, ulong expectedCt)
 {
     if (pid <= 0) return true;
     try
     {
         using var proc = System.Diagnostics.Process.GetProcessById(pid);
-        return !proc.HasExited;
+        if (proc.HasExited) return false;
+        if (expectedCt == 0) return true;   // 旧格式参数：无创建时间，只查 PID
+        // PID 可能被复用：创建时间不一致说明当前进程不是启动者实例
+        return proc.StartTime == System.DateTime.FromFileTimeUtc((long)expectedCt).ToLocalTime();
     }
     catch { return false; }
 }
 
 while (true)
 {
-    if (!LauncherAlive(parentPid)) return 0;   // 启动者已退出：自行关闭，不残留
+    if (!LauncherAlive(parentPid, parentCt)) return 0;   // 启动者已退出：自行关闭，不残留
 
     float temp = -1;
     float power = -1;
