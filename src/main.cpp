@@ -13,6 +13,8 @@
 #include "panel_window.h"
 #include "taskbar_window.h"
 #include "settings_window.h"
+#include "history_window.h"
+#include "stats_store.h"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <string>
@@ -28,6 +30,7 @@
 #define IDT_COLLECT    1    // 采样触发
 #define IDT_REPOSITION 2    // 任务栏几何检测
 #define IDT_HOVER      3    // 鼠标悬停检测（任务栏详情窗口）
+#define IDT_FLUSH      4    // 累计统计周期回写
 
 static NOTIFYICONDATAW g_tray = {};
 static bool g_trayAdded = false;
@@ -195,6 +198,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     Config::Load();
     InitializeCriticalSection(&g_data_cs);
 
+    // 跨会话累计统计（加载历史天记录、清理超 30 天数据）
+    g_stats.Load();
+
     // 面板（主窗口）
     if (!g_panel.Create(hInst)) {
         wchar_t buf[128];
@@ -206,6 +212,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 
     // 任务栏显示设置窗口（默认隐藏，从面板按钮打开）
     g_settings.Create(hInst);
+
+    // 历史统计窗口（默认隐藏，从面板按钮打开）
+    g_historyWin.Create(hInst);
 
     // 任务栏读数窗口
     if (Config::Get().taskbar_enabled) {
@@ -219,6 +228,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     SetTimer(g_main_hwnd, IDT_COLLECT, Config::Get().refresh_interval_ms, nullptr);
     SetTimer(g_main_hwnd, IDT_REPOSITION, 2000, nullptr);
     SetTimer(g_main_hwnd, IDT_HOVER, 100, nullptr);
+    SetTimer(g_main_hwnd, IDT_FLUSH, 10000, nullptr);
 
     // 启动采集线程并立即采一次
     g_collector.Start();
@@ -243,6 +253,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
             EnsureSidecarRunning();
         } else if (msg.wParam == IDT_HOVER) {
             g_taskbar.UpdateHover();
+        } else if (msg.wParam == IDT_FLUSH) {
+            g_stats.Flush();
         }
             continue;   // 定时消息已处理，无需 TranslateMessage
         }
@@ -260,6 +272,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     RemoveTrayIcon();
     g_taskbar.Destroy();
     g_settings.Destroy();
+    g_historyWin.Destroy();
+    g_stats.Flush();
     g_collector.Stop();
     Config::Save();
     DeleteCriticalSection(&g_data_cs);

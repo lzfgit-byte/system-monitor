@@ -54,7 +54,8 @@ struct MonitorData {
     int cpu_fan_rpm = -1;
 
     // 本次运行累计统计（从启动到现在）
-    uint64_t uptime_seconds = 0;          // 运行时长（秒）
+    // 跨会话累计统计（从安装以来，持久化于 daily_stats.txt）
+    uint64_t uptime_seconds = 0;          // 累计活跃时长（秒）
     uint64_t total_disk_read_bytes = 0;   // 磁盘读取字节累计
     uint64_t total_disk_write_bytes = 0;  // 磁盘写入字节累计
     double cpu_energy_wh = 0;             // CPU 能量消耗累计（Wh）
@@ -130,6 +131,7 @@ void UpdateTrayTooltip();    // 更新托盘图标提示文本
 std::wstring FormatSpeed(uint64_t bytesPerSec);   // 例如 "1.25 MB/s"
 std::wstring FormatSizeMb(uint64_t mb);           // 例如 "14.2 GB"
 std::wstring FormatTemp(int tempC);               // 例如 "42 ℃"，不可用时 "--"
+std::wstring FormatUptime(uint64_t seconds);      // 例如 "3 天 5 小时"，自动选单位
 
 const wchar_t* AppDisplayName();                  // "系统监控"
 std::wstring AppDataDir();                        // %APPDATA%\Monitor

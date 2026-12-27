@@ -4,6 +4,7 @@
 #include "collector.h"
 #include "taskbar_window.h"
 #include "settings_window.h"
+#include "history_window.h"
 #include <cwchar>
 #include <algorithm>
 
@@ -35,6 +36,7 @@ static constexpr int ID_CBO_INTERVAL = 130;
 static constexpr int ID_BTN_CLOSE = 140;
 static constexpr int ID_BTN_EXIT = 141;
 static constexpr int ID_BTN_SETTINGS = 142;
+static constexpr int ID_BTN_HISTORY = 143;
 static constexpr int ID_MENU_SHOW = 150;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
@@ -50,7 +52,7 @@ static const wchar_t* const kRowLabels[18] = {
     L"CPU 温度", L"内存", L"下载",
     L"上传", L"磁盘占用", L"GPU 使用率",
     L"GPU 功率", L"GPU 风扇", L"GPU 显存",
-    L"GPU 温度", L"运行时长", L"磁盘读总量",
+    L"GPU 温度", L"累计运行时长", L"磁盘读总量",
     L"磁盘写总量", L"CPU 能量消耗", L"GPU 能量消耗"
 };
 static const int kValueIds[18] = {
@@ -68,7 +70,7 @@ static const wchar_t* const kMeasureTexts[18] = {
     L"999 ℃", L"100 %   (128.0 GB / 128.0 GB)", L"9999.99 MB/s",
     L"9999.99 MB/s", L"100 %   (读 999.9 MB/s / 写 999.9 MB/s)", L"100 %",
     L"9999.9 W", L"99999 RPM", L"100 %   (128.0 GB / 128.0 GB)",
-    L"999 ℃", L"999 小时 99 分", L"9999 GB",
+    L"999 ℃", L"99999 天 23 小时", L"999999 GB",
     L"9999 GB", L"9999.99 Wh", L"9999.99 Wh"
 };
 
@@ -260,6 +262,13 @@ void PanelWindow::CreateControls() {
         m_inst, nullptr);
     SendMessageW(m_btnSettings, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 
+    m_btnHistory = CreateWindowW(L"BUTTON", L"历史统计",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        leftPad + S(116), btnY, S(110), S(28),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_HISTORY)),
+        m_inst, nullptr);
+    SendMessageW(m_btnHistory, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
+
     m_btnExit = CreateWindowW(L"BUTTON", L"退出",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
         m_clientW - rightPad - S(84), btnY, S(84), S(28),
@@ -398,16 +407,7 @@ void PanelWindow::RefreshValues() {
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_CPU_FAN), buf);
 
     // 本次运行累计统计
-    wchar_t up[64];
-    uint64_t sec = d.uptime_seconds;
-    if (sec >= 3600) {
-        swprintf(up, 64, L"%llu 小时 %llu 分", sec / 3600, (sec % 3600) / 60);
-    } else if (sec >= 60) {
-        swprintf(up, 64, L"%llu 分 %llu 秒", sec / 60, sec % 60);
-    } else {
-        swprintf(up, 64, L"%llu 秒", sec);
-    }
-    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_UPTIME), up);
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_UPTIME), FormatUptime(d.uptime_seconds).c_str());
 
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_DISK_READ_TOTAL),
         FormatSizeMb(d.total_disk_read_bytes / (1024ull * 1024ull)).c_str());
@@ -569,6 +569,10 @@ void PanelWindow::OnCommand(int ctrlId) {
         g_settings.Show(true);
         break;
 
+    case ID_BTN_HISTORY:
+        g_historyWin.Show(true);
+        break;
+
     case ID_CHK_AUTOSTART: {
         bool on = (SendMessageW(m_chkAutostart, BM_GETCHECK, 0, 0) == BST_CHECKED);
         cfg.autostart = on;
@@ -657,6 +661,7 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DATA_UPDATED:
         RefreshValues();
         if (g_taskbar.IsVisible()) g_taskbar.Refresh();
+        g_historyWin.RefreshCharts();
         UpdateTrayTooltip();
         return 0;
 

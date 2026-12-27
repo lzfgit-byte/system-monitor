@@ -1,5 +1,6 @@
 #include "collector.h"
 #include "config.h"
+#include "stats_store.h"
 #include <iphlpapi.h>
 #include <map>
 #include <algorithm>
@@ -22,7 +23,6 @@ void Collector::Start() {
     if (m_running) return;
     m_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);   // 自动复位事件
     m_running = true;
-    m_start_tick = GetTickCount64();
     m_last_collect_ms = 0;
     m_thread = CreateThread(nullptr, 0, CollectorThreadProc, this, 0, nullptr);
 }
@@ -74,25 +74,27 @@ void Collector::CollectAll() {
     CollectCpuTemp(d);
     CollectCpuPowerFan(d);
 
-    // 本次运行累计统计：按采样间隔对磁盘速率与功率做积分
+    // 跨会话累计统计：按采样间隔积分后交给统计存储（按天 + 终身）
     ULONGLONG nowMs = GetTickCount64();
+    uint64_t dRead = 0, dWrite = 0, dActive = 0;
+    double dCpuWh = 0, dGpuWh = 0;
     if (m_last_collect_ms == 0) {
         m_last_collect_ms = nowMs;
     } else {
         double dt = static_cast<double>(nowMs - m_last_collect_ms) / 1000.0;
-        if (dt > 0) {
-            m_total_read_bytes += static_cast<uint64_t>(d.disk_read_bps * dt);
-            m_total_write_bytes += static_cast<uint64_t>(d.disk_write_bps * dt);
-            if (d.cpu_power_w >= 0) m_cpu_energy_wh += d.cpu_power_w * dt / 3600.0;
-            if (d.gpu_power_w >= 0) m_gpu_energy_wh += d.gpu_power_w * dt / 3600.0;
-        }
+        dActive = static_cast<uint64_t>(dt);
+        dRead = static_cast<uint64_t>(d.disk_read_bps * dt);
+        dWrite = static_cast<uint64_t>(d.disk_write_bps * dt);
+        if (d.cpu_power_w >= 0) dCpuWh = d.cpu_power_w * dt / 3600.0;
+        if (d.gpu_power_w >= 0) dGpuWh = d.gpu_power_w * dt / 3600.0;
         m_last_collect_ms = nowMs;
     }
-    d.uptime_seconds = static_cast<uint64_t>((nowMs - m_start_tick) / 1000);
-    d.total_disk_read_bytes = m_total_read_bytes;
-    d.total_disk_write_bytes = m_total_write_bytes;
-    d.cpu_energy_wh = m_cpu_energy_wh;
-    d.gpu_energy_wh = m_gpu_energy_wh;
+    g_stats.Add(dRead, dWrite, dCpuWh, dGpuWh, dActive);
+    d.uptime_seconds = g_stats.LifetimeUptime();
+    d.total_disk_read_bytes = g_stats.LifetimeRead();
+    d.total_disk_write_bytes = g_stats.LifetimeWrite();
+    d.cpu_energy_wh = g_stats.LifetimeCpuWh();
+    d.gpu_energy_wh = g_stats.LifetimeGpuWh();
 
     EnterCriticalSection(&g_data_cs);
     g_data = d;

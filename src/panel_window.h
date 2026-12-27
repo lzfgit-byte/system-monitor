@@ -54,6 +54,7 @@ private:
     HWND m_chkAutostart = nullptr;
     HWND m_cboInterval = nullptr;
     HWND m_btnSettings = nullptr; // 打开任务栏显示设置窗口
+    HWND m_btnHistory = nullptr;  // 打开历史统计窗口
     HWND m_btnClose = nullptr;
     HWND m_btnExit = nullptr;
 

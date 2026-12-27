@@ -69,6 +69,20 @@ std::wstring FormatTemp(int tempC) {
     return buf;
 }
 
+std::wstring FormatUptime(uint64_t seconds) {
+    wchar_t buf[64];
+    if (seconds >= 86400) {
+        swprintf(buf, 64, L"%llu 天 %llu 小时", seconds / 86400, (seconds % 86400) / 3600);
+    } else if (seconds >= 3600) {
+        swprintf(buf, 64, L"%llu 小时 %llu 分", seconds / 3600, (seconds % 3600) / 60);
+    } else if (seconds >= 60) {
+        swprintf(buf, 64, L"%llu 分 %llu 秒", seconds / 60, seconds % 60);
+    } else {
+        swprintf(buf, 64, L"%llu 秒", seconds);
+    }
+    return buf;
+}
+
 const wchar_t* AppDisplayName() {
     return L"系统监控";
 }

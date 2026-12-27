@@ -73,13 +73,8 @@ private:
     PdhQuery m_gpu_pdh;
     bool m_gpu_pdh_tried = false;
 
-    // 本次运行累计统计
-    ULONGLONG m_start_tick = 0;          // 启动时刻
-    ULONGLONG m_last_collect_ms = 0;     // 上次采样时刻
-    uint64_t m_total_read_bytes = 0;
-    uint64_t m_total_write_bytes = 0;
-    double m_cpu_energy_wh = 0;
-    double m_gpu_energy_wh = 0;
+    // 采样时刻（用于累计统计的积分间隔）
+    ULONGLONG m_last_collect_ms = 0;
 };
 
 extern Collector g_collector;
