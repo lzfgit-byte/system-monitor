@@ -211,6 +211,24 @@ void Config::Load() {
             if (idx >= 0) g_config.overlay_selected[idx] = 1;
         }
     }
+    // 显示顺序：缺省按规范顺序；非法/重复项过滤后补齐
+    g_config.overlay_order.clear();
+    std::vector<bool> seenOv(ITEM_COUNT, false);
+    std::wstring ovOrder = ReadString(L"overlay", L"order", L"");
+    if (!ovOrder.empty()) {
+        for (int idx : ParseIdList(ovOrder)) {
+            if (idx >= 0 && idx < ITEM_COUNT && !seenOv[idx]) {
+                seenOv[idx] = true;
+                g_config.overlay_order.push_back(idx);
+            }
+        }
+    }
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        if (!seenOv[i]) g_config.overlay_order.push_back(i);
+    }
+    g_config.overlay_bg_alpha_pct = ReadInt(L"overlay", L"alpha_pct", 70);
+    if (g_config.overlay_bg_alpha_pct < 0) g_config.overlay_bg_alpha_pct = 0;
+    if (g_config.overlay_bg_alpha_pct > 100) g_config.overlay_bg_alpha_pct = 100;
 
     // 旧格式或首次启动：立即回写新格式（完成迁移）
     if (orderStr.empty()) Save();
@@ -281,6 +299,15 @@ static void SaveTo(const std::wstring& path) {
         ovStr += kTaskItems[i].id;
     }
     WritePrivateProfileStringW(L"overlay", L"shown", ovStr.c_str(), path.c_str());
+    std::wstring ovOrderStr;
+    for (int idx : g_config.overlay_order) {
+        if (idx < 0 || idx >= ITEM_COUNT) continue;
+        if (!ovOrderStr.empty()) ovOrderStr += L",";
+        ovOrderStr += kTaskItems[idx].id;
+    }
+    WritePrivateProfileStringW(L"overlay", L"order", ovOrderStr.c_str(), path.c_str());
+    WritePrivateProfileStringW(L"overlay", L"alpha_pct",
+        std::to_wstring(g_config.overlay_bg_alpha_pct).c_str(), path.c_str());
 
     // 自定义标题
     for (int i = 0; i < ITEM_COUNT; ++i) {

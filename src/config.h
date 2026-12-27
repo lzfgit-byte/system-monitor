@@ -25,6 +25,8 @@ struct AppConfig {
     // 屏幕额头读数条：默认隐藏；顶部居中的细横条，始终置顶
     bool overlay_enabled = false;
     std::vector<uint8_t> overlay_selected;   // 勾选显示的项目（按规范项索引）
+    std::vector<int> overlay_order;          // 显示顺序（规范项索引，可排序）
+    int overlay_bg_alpha_pct = 70;           // 背景不透明度 0-100（0 全透明、100 不透明）
 };
 
 namespace Config {

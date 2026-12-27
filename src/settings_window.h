@@ -43,6 +43,8 @@ private:
     void UpdateOddHint();
     void OnCommand(int ctrlId, int notify);
     void MoveItem(int row, int delta);
+    void PositionOverlayGrid();          // 额头条网格按排序顺序摆放勾选/上下移按钮
+    void MoveOverlayItem(int item, int delta);
 
     HWND m_hwnd = nullptr;
     HINSTANCE m_inst = nullptr;
@@ -59,9 +61,13 @@ private:
     HWND m_editLlm = nullptr;    // LLM 服务地址（可编辑）
     Row m_rows[ITEM_COUNT];
     std::vector<HWND> m_ovChks;  // 额头读数条项目勾选框（按规范项索引）
+    std::vector<HWND> m_ovUp;    // 额头条上移按钮（按规范项索引）
+    std::vector<HWND> m_ovDown;  // 额头条下移按钮（按规范项索引）
+    HWND m_editOverAlpha = nullptr;   // 额头条背景不透明度（0-100）
     HWND m_lblOdd = nullptr;
     HWND m_lblHint1 = nullptr;
     HWND m_lblHint2 = nullptr;
+    HWND m_lblOvHint = nullptr;   // 额头条说明灰字
     HWND m_editDetail = nullptr;
 };
 

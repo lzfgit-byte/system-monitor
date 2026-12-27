@@ -298,8 +298,13 @@ InitializeSetup 先 taskkill 同级别 monitor.exe 并等辅助进程自退再�
   WS_EX_TOPMOST | WS_EX_NOACTIVATE`，逐像素 Alpha（UpdateLayeredWindow）
   深色半透明底，灰色标题 + 按组着色的数值（配色与面板数值一致、深色底提亮）；
 - **默认隐藏**：配置 `[overlay] enabled=0`；设置窗口顶部开关勾选后才创建/显示；
-  显示项目由设置窗口"额头读数条显示项目"网格勾选（4 列 × 5 行，按规范顺序），
+  显示项目由设置窗口"额头读数条显示项目"网格勾选（4 列 × 5 行），
   首次加载默认勾选 CPU 使用率/CPU 温度/GPU 使用率/GPU 温度/显存；
+  **顺序可排序**：每行带 ↑/↓ 按钮交换 `overlay_order` 中的位置（配置持久化）；
+- **背景不透明度可配置**：`overlay_bg_alpha_pct`（0–100，默认 70；
+  0 全透明、100 不透明），设置窗口数字框实时生效；
+- 字体用灰度抗锯齿（`ANTIALIASED_QUALITY`）：ClearType 在半透明深色底上显粗
+  （与悬浮详情窗同款处理，见 §6.3）；
 - **始终置顶**：2 秒定时器重申 `HWND_TOPMOST`（单设一次即可，见坑 16），
   全屏应用（浏览器 F11/视频/游戏）盖住任务栏时读窗随之隐藏（§6.2），
   但额头条仍显示在所有窗口最上层；
@@ -323,6 +328,8 @@ shown=down,up,cpu,mem        ; 勾选显示的项 ID 列表
 [overlay]
 enabled=0                    ; 屏幕额头读数条开关（默认隐藏）
 shown=cpu,cputemp,gpu,gputemp,vram ; 额头条勾选显示项 ID 列表
+order=cpu,cputemp,gpu,...    ; 额头条显示顺序（↑/↓ 排序，全部 20 项 ID）
+alpha_pct=70                 ; 背景不透明度 0-100（0 全透明、100 不透明）
 [labels]
 <id>=                        ; 每项自定义标题，空 = 默认标题
 [detail]

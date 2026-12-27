@@ -105,10 +105,13 @@ void OverlayWindow::RepositionIfNeeded() {
 void OverlayWindow::Render() {
     const AppConfig& cfg = Config::Get();
 
-    // 按规范顺序收集勾选项
+    // 按用户排序顺序收集勾选项
     std::vector<int> items;
-    for (int i = 0; i < ITEM_COUNT && i < static_cast<int>(cfg.overlay_selected.size()); ++i) {
-        if (cfg.overlay_selected[i]) items.push_back(i);
+    for (int idx : cfg.overlay_order) {
+        if (idx >= 0 && idx < ITEM_COUNT && idx < static_cast<int>(cfg.overlay_selected.size()) &&
+            cfg.overlay_selected[idx]) {
+            items.push_back(idx);
+        }
     }
     if (!cfg.overlay_enabled || items.empty()) {
         if (IsVisible()) ShowWindow(m_hwnd, SW_HIDE);
@@ -130,7 +133,7 @@ void OverlayWindow::Render() {
     m_font = CreateFontW(
         -fontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
     int padX = static_cast<int>(12 * scale);
     int padY = static_cast<int>(4 * scale);
@@ -188,10 +191,14 @@ void OverlayWindow::Render() {
         m_h = h;
     }
 
-    // 填充深色半透明底（32 位 DIB：DWORD = A<<24|R<<16|G<<8|B）
+    // 填充半透明底（32 位 DIB：DWORD = A<<24|R<<16|G<<8|B），不透明度可配置
+    int alphaPct = cfg.overlay_bg_alpha_pct;
+    if (alphaPct < 0) alphaPct = 0;
+    if (alphaPct > 100) alphaPct = 100;
+    const BYTE a = static_cast<BYTE>((alphaPct * 255 + 50) / 100);
     DWORD* px = static_cast<DWORD*>(m_bits);
-    const DWORD bg = (232u << 24) | (30u << 16) | (30u << 8) | 32u;
-    const DWORD border = (232u << 24) | (16u << 16) | (16u << 8) | 18u;
+    const DWORD bg = (a << 24) | (30 << 16) | (30 << 8) | 32;
+    const DWORD border = (a << 24) | (16 << 16) | (16 << 8) | 18;
     for (int i = 0; i < w * h; ++i) px[i] = bg;
     for (int x = 0; x < w; ++x) { px[x] = border; px[(h - 1) * w + x] = border; }
 

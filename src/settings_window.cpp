@@ -29,6 +29,9 @@ static constexpr int ID_EXPORT = 313;
 static constexpr int ID_LLM_EDIT = 314;
 static constexpr int ID_OVER_ENABLE = 315;    // 额头读数条开关
 static constexpr int ID_OVER_CHK_BASE = 320;  // 额头项目勾选框：ID_OVER_CHK_BASE + 规范项索引
+static constexpr int ID_OVER_ALPHA = 316;     // 额头背景不透明度编辑框
+static constexpr int ID_OVER_UP_BASE = 340;   // 额头上移按钮：ID_OVER_UP_BASE + 规范项索引
+static constexpr int ID_OVER_DOWN_BASE = 360; // 额头下移按钮：ID_OVER_DOWN_BASE + 规范项索引
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 // 项目行双列排布（每列 ROWS_PER_COL 行），窗口加宽压矮
@@ -41,7 +44,8 @@ static constexpr int FIRST_ROW_Y = 64;
 static constexpr int ROWS_PER_COL = (ITEM_COUNT + 1) / 2;
 static constexpr int ODD_Y = FIRST_ROW_Y + ROWS_PER_COL * ROW_H + 6;
 static constexpr int OV_CAP_Y = 356;        // 额头读数条说明
-static constexpr int OV_GRID_Y = 380;       // 额头项目勾选网格起点（4 列 × 5 行）
+static constexpr int OV_HINT_Y = 376;       // 额头说明灰字行
+static constexpr int OV_GRID_Y = 400;       // 额头项目网格起点（4 列 × 5 行，按排序摆放）
 static constexpr int OV_ROW_H = 24;
 static constexpr int DETAIL_CAP_Y = 520;
 static constexpr int DETAIL_EDIT_Y = 584;
@@ -229,22 +233,56 @@ void SettingsWindow::CreateControls() {
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(m_lblOdd, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
-    // 额头读数条：显示项目勾选（4 列 × 5 行，按规范顺序）
+    // 额头读数条：说明 + 背景不透明度 + 项目勾选/排序网格
     HWND ovCap = CreateWindowW(L"STATIC",
-        L"额头读数条显示项目（勾选后在屏幕顶部居中显示，始终置顶）:",
-        WS_CHILD | WS_VISIBLE, S(X), S(OV_CAP_Y), S(688), S(18),
+        L"额头读数条显示项目:",
+        WS_CHILD | WS_VISIBLE, S(X), S(OV_CAP_Y), S(470), S(18),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(ovCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
+    HWND ovAlphaLbl = CreateWindowW(L"STATIC", L"背景不透明度:",
+        WS_CHILD | WS_VISIBLE, S(500), S(OV_CAP_Y - 2), S(84), S(20),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(ovAlphaLbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_editOverAlpha = CreateWindowW(L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL,
+        S(588), S(OV_CAP_Y - 4), S(52), S(24),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_OVER_ALPHA)),
+        m_inst, nullptr);
+    SendMessageW(m_editOverAlpha, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_lblOvHint = CreateWindowW(L"STATIC",
+        L"0–100：0 全透明、100 不透明（实时生效）；勾选后在屏幕顶部居中显示、始终置顶；↑/↓ 调整显示顺序",
+        WS_CHILD | WS_VISIBLE, S(X), S(OV_HINT_Y), S(688), S(16),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(m_lblOvHint, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
+
+    // 勾选/上移/下移控件先建在 (0,0)，实际位置由 PositionOverlayGrid 按排序摆放
     m_ovChks.resize(ITEM_COUNT);
+    m_ovUp.resize(ITEM_COUNT);
+    m_ovDown.resize(ITEM_COUNT);
     for (int i = 0; i < ITEM_COUNT; ++i) {
-        int col = i / 5, row = i % 5;
         m_ovChks[i] = CreateWindowW(L"BUTTON", kTaskItems[i].name,
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-            S(X + col * 170), S(OV_GRID_Y + row * OV_ROW_H), S(168), S(22),
+            0, 0, S(110), S(22),
             m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_OVER_CHK_BASE + i)),
             m_inst, nullptr);
         SendMessageW(m_ovChks[i], WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+        m_ovUp[i] = CreateWindowW(L"BUTTON", L"↑",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            0, 0, S(26), S(20),
+            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_OVER_UP_BASE + i)),
+            m_inst, nullptr);
+        SendMessageW(m_ovUp[i], WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+        m_ovDown[i] = CreateWindowW(L"BUTTON", L"↓",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            0, 0, S(26), S(20),
+            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_OVER_DOWN_BASE + i)),
+            m_inst, nullptr);
+        SendMessageW(m_ovDown[i], WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
     }
 
     // 悬浮详情模板说明
@@ -355,6 +393,10 @@ void SettingsWindow::RefreshFromConfig() {
         uint8_t sel = (i < static_cast<int>(cfg.overlay_selected.size())) ? cfg.overlay_selected[i] : 0;
         SendMessageW(m_ovChks[i], BM_SETCHECK, sel ? BST_CHECKED : BST_UNCHECKED, 0);
     }
+    wchar_t abuf[8];
+    swprintf(abuf, 8, L"%d", cfg.overlay_bg_alpha_pct);
+    SetWindowTextW(m_editOverAlpha, abuf);
+    PositionOverlayGrid();
 
     wchar_t buf[16];
     swprintf(buf, 16, L"%d", cfg.taskbar_font_size);
@@ -401,6 +443,36 @@ void SettingsWindow::MoveItem(int row, int delta) {
     if (cfg.taskbar_enabled) g_taskbar.Refresh();
 }
 
+// 额头条网格按 overlay_order 摆放；勾选框/上下移按钮随槽位移动
+void SettingsWindow::PositionOverlayGrid() {
+    const AppConfig& cfg = Config::Get();
+    for (int s = 0; s < ITEM_COUNT; ++s) {
+        int item = cfg.overlay_order[s];
+        int col = s / 5, row = s % 5;
+        int x = S(X + col * 170);
+        int y = S(OV_GRID_Y + row * OV_ROW_H);
+        MoveWindow(m_ovChks[item], x, y, S(110), S(22), TRUE);
+        MoveWindow(m_ovUp[item], x + S(114), y + S(1), S(26), S(20), TRUE);
+        MoveWindow(m_ovDown[item], x + S(142), y + S(1), S(26), S(20), TRUE);
+        EnableWindow(m_ovUp[item], s > 0);
+        EnableWindow(m_ovDown[item], s + 1 < static_cast<int>(cfg.overlay_order.size()));
+    }
+}
+
+void SettingsWindow::MoveOverlayItem(int item, int delta) {
+    AppConfig& cfg = Config::Get();
+    int pos = -1;
+    for (int i = 0; i < static_cast<int>(cfg.overlay_order.size()); ++i) {
+        if (cfg.overlay_order[i] == item) { pos = i; break; }
+    }
+    int target = pos + delta;
+    if (pos < 0 || target < 0 || target >= static_cast<int>(cfg.overlay_order.size())) return;
+    std::swap(cfg.overlay_order[pos], cfg.overlay_order[target]);
+    Config::Save();
+    RefreshFromConfig();
+    if (cfg.overlay_enabled) g_overlay.Refresh();
+}
+
 void SettingsWindow::OnCommand(int ctrlId, int notify) {
     AppConfig& cfg = Config::Get();
 
@@ -426,6 +498,29 @@ void SettingsWindow::OnCommand(int ctrlId, int notify) {
             (SendMessageW(m_ovChks[idx], BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
         Config::Save();
         if (cfg.overlay_enabled) g_overlay.Refresh();
+        return;
+    }
+
+    // 额头背景不透明度
+    if (ctrlId == ID_OVER_ALPHA && notify == EN_CHANGE && !m_syncing) {
+        wchar_t buf[8] = {};
+        GetWindowTextW(m_editOverAlpha, buf, 8);
+        int v = _wtoi(buf);
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        cfg.overlay_bg_alpha_pct = v;
+        Config::Save();
+        if (cfg.overlay_enabled) g_overlay.Refresh();
+        return;
+    }
+
+    // 额头条排序
+    if (ctrlId >= ID_OVER_UP_BASE && ctrlId < ID_OVER_UP_BASE + ITEM_COUNT) {
+        MoveOverlayItem(ctrlId - ID_OVER_UP_BASE, -1);
+        return;
+    }
+    if (ctrlId >= ID_OVER_DOWN_BASE && ctrlId < ID_OVER_DOWN_BASE + ITEM_COUNT) {
+        MoveOverlayItem(ctrlId - ID_OVER_DOWN_BASE, +1);
         return;
     }
 
@@ -590,8 +685,8 @@ LRESULT SettingsWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         HWND ctrl = reinterpret_cast<HWND>(lp);
         if (ctrl == m_lblOdd) {
             SetTextColor(dc, RGB(210, 30, 30));   // 奇数提示红字
-        } else if (ctrl == m_lblHint1 || ctrl == m_lblHint2) {
-            SetTextColor(dc, RGB(120, 120, 120)); // 占位符说明灰字
+        } else if (ctrl == m_lblHint1 || ctrl == m_lblHint2 || ctrl == m_lblOvHint) {
+            SetTextColor(dc, RGB(120, 120, 120)); // 说明灰字
         } else {
             SetTextColor(dc, RGB(0, 0, 0));
         }
