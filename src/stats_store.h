@@ -22,10 +22,6 @@ struct DayRecord {
     double cpu_wh = 0;
     double gpu_wh = 0;
     uint64_t uptime = 0;               // 当天累计活跃秒
-    uint64_t hour_read[24] = {};       // 每小时磁盘读字节
-    uint64_t hour_write[24] = {};      // 每小时磁盘写字节
-    double hour_cpu[24] = {};          // 每小时 CPU 能量 Wh
-    double hour_gpu[24] = {};          // 每小时 GPU 能量 Wh
 };
 
 class StatsStore {
@@ -33,7 +29,7 @@ public:
     void Load();                       // 读文件、清理超期、汇总终身累计
     void Flush();                      // 全量回写文件
 
-    // 累加一次采样增量（activeSec 为本次采样间隔秒）
+    // 累加一次采样增量（activeSec 为本次采样间隔秒；按天聚合，无小时粒度）
     void Add(uint64_t read, uint64_t write, double cpuWh, double gpuWh, uint64_t activeSec);
 
     uint64_t LifetimeRead() const { return m_life_read; }

@@ -7,21 +7,20 @@
 HistoryWindow g_historyWin;
 
 // ---- 控件 ID ----
-static constexpr int ID_CBO_DATE = 400;
 static constexpr int ID_CLOSE = 401;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 static constexpr int CLIENT_W = 720;
-static constexpr int CLIENT_H = 390;
+static constexpr int CLIENT_H = 360;
 static constexpr int X = 16;
 static constexpr int GRAPH_W = 688;
 static constexpr int GRAPH_H = 110;
-static constexpr int DISK_CAP_Y = 44;
-static constexpr int DISK_GRAPH_Y = 62;
-static constexpr int ENERGY_CAP_Y = 180;
-static constexpr int ENERGY_GRAPH_Y = 198;
-static constexpr int LIFE_Y = 318;
-static constexpr int BTN_Y = 346;
+static constexpr int DISK_CAP_Y = 14;
+static constexpr int DISK_GRAPH_Y = 32;
+static constexpr int ENERGY_CAP_Y = 150;
+static constexpr int ENERGY_GRAPH_Y = 168;
+static constexpr int LIFE_Y = 288;
+static constexpr int BTN_Y = 316;
 
 #define S(v) MulDiv((v), m_scalePct, 100)
 
@@ -68,7 +67,6 @@ bool HistoryWindow::Create(HINSTANCE hInst) {
 
     CreateFonts();
     CreateControls();
-    RefreshFromData();
     return true;
 }
 
@@ -85,10 +83,14 @@ void HistoryWindow::Show(bool show) {
     if (!m_hwnd) return;
     ShowWindow(m_hwnd, show ? SW_SHOWNORMAL : SW_HIDE);
     if (show) {
-        RefreshFromData();
+        InvalidateRect(m_hwnd, nullptr, TRUE);
         SetForegroundWindow(m_hwnd);
         SetActiveWindow(m_hwnd);
     }
+}
+
+void HistoryWindow::RefreshCharts() {
+    if (IsVisible()) InvalidateRect(m_hwnd, nullptr, TRUE);
 }
 
 // ============================================================
@@ -110,31 +112,14 @@ void HistoryWindow::CreateFonts() {
 }
 
 void HistoryWindow::CreateControls() {
-    HWND dateLbl = CreateWindowW(L"STATIC", L"日期:",
-        WS_CHILD | WS_VISIBLE, S(X), S(16), S(44), S(20),
-        m_hwnd, nullptr, m_inst, nullptr);
-    SendMessageW(dateLbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
-
-    m_cboDate = CreateWindowW(L"COMBOBOX", L"",
-        WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
-        S(64), S(12), S(110), S(200),
-        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CBO_DATE)),
-        m_inst, nullptr);
-    SendMessageW(m_cboDate, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
-
-    m_lblDay = CreateWindowW(L"STATIC", L"",
-        WS_CHILD | WS_VISIBLE, S(186), S(16), S(520), S(20),
-        m_hwnd, nullptr, m_inst, nullptr);
-    SendMessageW(m_lblDay, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
-
-    HWND diskCap = CreateWindowW(L"STATIC", L"磁盘每小时读写（MB/h）　蓝=读　红=写",
+    HWND diskCap = CreateWindowW(L"STATIC", L"磁盘每日读写（MB/天）　蓝=读　红=写",
         WS_CHILD | WS_VISIBLE, S(X), S(DISK_CAP_Y), S(GRAPH_W), S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(diskCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
 
     m_diskRect = { S(X), S(DISK_GRAPH_Y), S(X + GRAPH_W), S(DISK_GRAPH_Y + GRAPH_H) };
 
-    HWND energyCap = CreateWindowW(L"STATIC", L"CPU/GPU 每小时能量（Wh/h）　橙=CPU　青=GPU",
+    HWND energyCap = CreateWindowW(L"STATIC", L"CPU/GPU 每日能量（Wh/天）　橙=CPU　青=GPU",
         WS_CHILD | WS_VISIBLE, S(X), S(ENERGY_CAP_Y), S(GRAPH_W), S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(energyCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
@@ -155,37 +140,8 @@ void HistoryWindow::CreateControls() {
 }
 
 // ============================================================
-// 数据刷新与绘制
+// 绘制
 // ============================================================
-
-void HistoryWindow::RefreshFromData() {
-    const std::vector<DayRecord>& days = g_stats.Days();
-    m_daySel.clear();
-    for (int i = static_cast<int>(days.size()) - 1; i >= 0; --i) {
-        m_daySel.push_back(i);   // 最新在前
-    }
-    SendMessageW(m_cboDate, CB_RESETCONTENT, 0, 0);
-    for (int idx : m_daySel) {
-        SendMessageW(m_cboDate, CB_ADDSTRING, 0,
-            reinterpret_cast<LPARAM>(days[idx].date.c_str()));
-    }
-    if (!m_daySel.empty()) SendMessageW(m_cboDate, CB_SETCURSEL, 0, 0);
-    InvalidateRect(m_hwnd, nullptr, TRUE);
-}
-
-void HistoryWindow::RefreshCharts() {
-    if (!IsVisible()) return;
-    // 天记录数变化（如跨午夜新建当天记录）时重建日期列表
-    if (g_stats.Days().size() != m_daySel.size()) {
-        RefreshFromData();
-        return;
-    }
-    InvalidateRect(m_hwnd, nullptr, TRUE);
-}
-
-void HistoryWindow::OnDayChanged() {
-    InvalidateRect(m_hwnd, nullptr, TRUE);
-}
 
 // 白底 + 点线网格 + 边框（与面板曲线同风格）
 static void PrepareGraphArea(HDC dc, const RECT& rc) {
@@ -214,44 +170,57 @@ static void PrepareGraphArea(HDC dc, const RECT& rc) {
     DeleteObject(borderPen);
 }
 
-// 24 个小时点折线：小时 h 映射到 x = left + w * h / 24
-static void DrawHourPoints(HDC dc, const RECT& rc, const double* vals,
-    double maxVal, COLORREF color) {
+// 每日折线：第 i 天映射到 x = left + w * i / (n-1)
+static void DrawDayPoints(HDC dc, const RECT& rc, const double* vals,
+    int n, double maxVal, COLORREF color) {
     int w = rc.right - rc.left;
     int h = rc.bottom - rc.top;
 
     HPEN pen = CreatePen(PS_SOLID, 2, color);
     HPEN oldPen = static_cast<HPEN>(SelectObject(dc, pen));
 
-    for (int i = 0; i < 24; ++i) {
-        int x = rc.left + w * i / 24;
+    for (int i = 0; i < n; ++i) {
+        int x = (n > 1) ? rc.left + w * i / (n - 1) : rc.left + w / 2;
         double v = vals[i];
         if (v < 0) v = 0;
         int y = rc.bottom - 3 - static_cast<int>(v / maxVal * (h - 6));
         if (i == 0) MoveToEx(dc, x, y, nullptr);
         else LineTo(dc, x, y);
+        // 数据点标记：天粒度数据稀疏，圆点保证单天/断档也可见
+        HBRUSH dot = CreateSolidBrush(color);
+        HBRUSH oldDot = static_cast<HBRUSH>(SelectObject(dc, dot));
+        RECT dr{ x - 2, y - 2, x + 2, y + 2 };
+        FillRect(dc, &dr, dot);
+        SelectObject(dc, oldDot);
+        DeleteObject(dot);
     }
 
     SelectObject(dc, oldPen);
     DeleteObject(pen);
 }
 
-// 底部小时刻度：0/4/8/12/16/20/24
-static void DrawHourTicks(HDC dc, const RECT& rc, HFONT font) {
+// 底部日期刻度：首/四分位/中/四分之三/尾，显示 MM-DD
+static void DrawDayTicks(HDC dc, const RECT& rc, const std::vector<DayRecord>& days,
+    int n, HFONT font) {
     HFONT oldFont = static_cast<HFONT>(SelectObject(dc, font));
     SetTextColor(dc, RGB(130, 130, 130));
     SetBkMode(dc, TRANSPARENT);
     int w = rc.right - rc.left;
-    for (int t = 0; t <= 24; t += 4) {
-        int x = rc.left + w * t / 24;
-        wchar_t label[8];
-        swprintf(label, 8, L"%d", t);
+
+    int ticks[5] = { 0, n / 4, n / 2, (n * 3) / 4, n - 1 };
+    for (int t = 0; t < 5; ++t) {
+        int idx = ticks[t];
+        if (idx < 0 || idx >= n) continue;
+        int x = (n > 1) ? rc.left + w * idx / (n - 1) : rc.left + w / 2;
+        // 日期形如 2026-12-27，取 MM-DD
+        std::wstring label = (days[idx].date.size() >= 10)
+            ? days[idx].date.substr(5, 5) : days[idx].date;
         SIZE ext{};
-        GetTextExtentPoint32W(dc, label, static_cast<int>(wcslen(label)), &ext);
+        GetTextExtentPoint32W(dc, label.c_str(), static_cast<int>(label.size()), &ext);
         int tx = x - ext.cx / 2;
         if (tx < rc.left) tx = rc.left;
         if (tx + ext.cx > rc.right) tx = rc.right - ext.cx;
-        TextOutW(dc, tx, rc.bottom - ext.cy - 2, label, static_cast<int>(wcslen(label)));
+        TextOutW(dc, tx, rc.bottom - ext.cy - 2, label.c_str(), static_cast<int>(label.size()));
     }
     SelectObject(dc, oldFont);
 }
@@ -259,44 +228,24 @@ static void DrawHourTicks(HDC dc, const RECT& rc, HFONT font) {
 void HistoryWindow::DrawCharts(HDC dc) {
     const std::vector<DayRecord>& days = g_stats.Days();
     if (days.empty()) {
-        SetWindowTextW(m_lblDay, L"暂无历史数据");
-        SetWindowTextW(m_lblLife, L"");
+        SetWindowTextW(m_lblLife, L"暂无历史数据");
         return;
     }
+    int n = static_cast<int>(days.size());
+    if (n > 30) n = 30;
 
-    int sel = static_cast<int>(SendMessageW(m_cboDate, CB_GETCURSEL, 0, 0));
-    if (sel < 0 || sel >= static_cast<int>(m_daySel.size())) {
-        sel = static_cast<int>(m_daySel.size()) - 1;
-    }
-    if (m_daySel.empty()) {
-        SetWindowTextW(m_lblDay, L"暂无历史数据");
-        SetWindowTextW(m_lblLife, L"");
-        return;
-    }
-    const DayRecord& rec = days[m_daySel[sel]];
-
-    // 当天合计
-    wchar_t buf[256];
-    swprintf(buf, 256, L"%s　　读 %s　　写 %s　　CPU %.1f Wh　　GPU %.1f Wh　　活跃 %s",
-        rec.date.c_str(),
-        FormatSizeMb(rec.disk_read / (1024ull * 1024ull)).c_str(),
-        FormatSizeMb(rec.disk_write / (1024ull * 1024ull)).c_str(),
-        rec.cpu_wh, rec.gpu_wh,
-        FormatUptime(rec.uptime).c_str());
-    SetWindowTextW(m_lblDay, buf);
-
-    // 折线数据（换算为显示单位）
-    double rd[24] = {}, wr[24] = {}, ce[24] = {}, ge[24] = {};
+    // 每日数据（换算为显示单位）
+    double rd[30] = {}, wr[30] = {}, ce[30] = {}, ge[30] = {};
     double maxR = 0, maxW = 0, maxC = 0, maxG = 0;
-    for (int h = 0; h < 24; ++h) {
-        rd[h] = rec.hour_read[h] / 1048576.0;
-        wr[h] = rec.hour_write[h] / 1048576.0;
-        ce[h] = rec.hour_cpu[h];
-        ge[h] = rec.hour_gpu[h];
-        maxR = std::max(maxR, rd[h]);
-        maxW = std::max(maxW, wr[h]);
-        maxC = std::max(maxC, ce[h]);
-        maxG = std::max(maxG, ge[h]);
+    for (int i = 0; i < n; ++i) {
+        rd[i] = days[i].disk_read / 1048576.0;
+        wr[i] = days[i].disk_write / 1048576.0;
+        ce[i] = days[i].cpu_wh;
+        ge[i] = days[i].gpu_wh;
+        maxR = std::max(maxR, rd[i]);
+        maxW = std::max(maxW, wr[i]);
+        maxC = std::max(maxC, ce[i]);
+        maxG = std::max(maxG, ge[i]);
     }
     double maxDisk = std::max(maxR, maxW);
     if (maxDisk < 1) maxDisk = 1;
@@ -306,16 +255,17 @@ void HistoryWindow::DrawCharts(HDC dc) {
     maxEnergy *= 1.1;
 
     PrepareGraphArea(dc, m_diskRect);
-    DrawHourPoints(dc, m_diskRect, rd, maxDisk, RGB(50, 130, 230));
-    DrawHourPoints(dc, m_diskRect, wr, maxDisk, RGB(220, 80, 60));
-    DrawHourTicks(dc, m_diskRect, m_fontSmall);
+    DrawDayPoints(dc, m_diskRect, rd, n, maxDisk, RGB(50, 130, 230));
+    DrawDayPoints(dc, m_diskRect, wr, n, maxDisk, RGB(220, 80, 60));
+    DrawDayTicks(dc, m_diskRect, days, n, m_fontSmall);
 
     PrepareGraphArea(dc, m_energyRect);
-    DrawHourPoints(dc, m_energyRect, ce, maxEnergy, RGB(200, 120, 0));
-    DrawHourPoints(dc, m_energyRect, ge, maxEnergy, RGB(0, 130, 130));
-    DrawHourTicks(dc, m_energyRect, m_fontSmall);
+    DrawDayPoints(dc, m_energyRect, ce, n, maxEnergy, RGB(200, 120, 0));
+    DrawDayPoints(dc, m_energyRect, ge, n, maxEnergy, RGB(0, 130, 130));
+    DrawDayTicks(dc, m_energyRect, days, n, m_fontSmall);
 
     // 安装以来终身累计
+    wchar_t buf[256];
     swprintf(buf, 256,
         L"安装以来　　读 %s　　写 %s　　CPU %.2f Wh　　GPU %.2f Wh　　累计运行 %s",
         FormatSizeMb(g_stats.LifetimeRead() / (1024ull * 1024ull)).c_str(),
@@ -346,9 +296,7 @@ LRESULT HistoryWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         return 1;
 
     case WM_COMMAND:
-        if (LOWORD(wp) == ID_CBO_DATE && HIWORD(wp) == CBN_SELCHANGE) {
-            OnDayChanged();
-        } else if (LOWORD(wp) == ID_CLOSE) {
+        if (LOWORD(wp) == ID_CLOSE) {
             ShowWindow(m_hwnd, SW_HIDE);
         }
         return 0;

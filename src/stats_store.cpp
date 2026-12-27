@@ -90,24 +90,7 @@ void StatsStore::Load() {
                     m_days.push_back(rec);
                 }
             } else if (line[0] == 'H') {
-                char date[32] = {};
-                int hour = 0;
-                unsigned long long r = 0, w = 0;
-                double c = 0, g = 0;
-                if (sscanf(line.c_str(), "H %31s %d %llu %llu %lf %lf",
-                    date, &hour, &r, &w, &c, &g) == 6 && hour >= 0 && hour < 24) {
-                    DayRecord* rec = FindMut(AtoW(date));
-                    if (!rec) {
-                        DayRecord nr;
-                        nr.date = AtoW(date);
-                        m_days.push_back(nr);
-                        rec = &m_days.back();
-                    }
-                    rec->hour_read[hour] = r;
-                    rec->hour_write[hour] = w;
-                    rec->hour_cpu[hour] = c;
-                    rec->hour_gpu[hour] = g;
-                }
+                // 旧版本的小时行：忽略（历史统计只到天）
             }
         }
     }
@@ -141,14 +124,6 @@ void StatsStore::Flush() {
         snprintf(line, sizeof(line), "D %s %llu %llu %.3f %.3f %llu\n",
             d.c_str(), rec.disk_read, rec.disk_write, rec.cpu_wh, rec.gpu_wh, rec.uptime);
         out += line;
-        for (int h = 0; h < 24; ++h) {
-            if (rec.hour_read[h] == 0 && rec.hour_write[h] == 0 &&
-                rec.hour_cpu[h] <= 0 && rec.hour_gpu[h] <= 0) continue;
-            snprintf(line, sizeof(line), "H %s %d %llu %llu %.3f %.3f\n",
-                d.c_str(), h, rec.hour_read[h], rec.hour_write[h],
-                rec.hour_cpu[h], rec.hour_gpu[h]);
-            out += line;
-        }
     }
 
     std::wstring path = AppDataDir() + L"\\daily_stats.txt";
@@ -197,12 +172,6 @@ void StatsStore::Add(uint64_t read, uint64_t write, double cpuWh, double gpuWh, 
     rec.cpu_wh += cpuWh;
     rec.gpu_wh += gpuWh;
     rec.uptime += activeSec;
-
-    int h = st.wHour;
-    rec.hour_read[h] += read;
-    rec.hour_write[h] += write;
-    rec.hour_cpu[h] += cpuWh;
-    rec.hour_gpu[h] += gpuWh;
 
     m_life_read += read;
     m_life_write += write;
