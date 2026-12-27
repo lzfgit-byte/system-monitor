@@ -1,0 +1,7 @@
+#include <windows.h>
+
+// 应用程序清单（DPI 感知 + 视觉样式 v6）
+1 24 "monitor.manifest"
+
+// 应用程序图标
+101 ICON "app.ico"

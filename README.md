@@ -1,0 +1,82 @@
+# 系统监控（Monitor）
+
+Windows 桌面系统监控软件：任务栏右侧实时读数 + 桌面面板（实时数据、历史曲线、设置）。
+主程序为 C++ 原生 Win32，无运行时依赖，内存占用约 60 MB、CPU 占用接近 0；
+CPU 温度/功率/风扇由一个提权的 .NET 辅助进程读取（需 .NET 10 Desktop Runtime）。
+架构与实现细节见 [DESIGN.md](DESIGN.md)。
+
+## 功能
+
+- **任务栏读数窗口**：悬浮覆盖在任务栏托盘区左侧，透明背景、两行白色文字
+  （第一行 ↑上行/CPU，第二行 ↓下行/内存，模仿 TrafficMonitor 样式），
+  可配置显示项（网速 / CPU / 内存）与字号；点击打开面板。
+- **桌面面板**：
+  - 实时数据：CPU 使用率/功率/风扇转速/温度、内存（占用率 + 已用/总量）、
+    下载/上传速度、磁盘占用与读写速度、GPU 使用率/功率/风扇转速/显存/温度
+  - 历史曲线：CPU 使用率与网速最近 2 分钟曲线
+  - 设置：任务栏显示开关与显示项复选（下载速度 / 上传速度 / CPU / CPU 温度 / 内存 /
+    磁盘读 / 磁盘写 / GPU / 显存 / GPU 温度）；启用项按固定顺序每 2 个自动分一列（两行布局，
+    相关项相邻成列），可自由勾选，数量为奇数时末位多余一项不显示；开机自启、
+    刷新间隔（0.5/1/2/5 秒）
+- **托盘图标**：悬停显示摘要提示；左键切换面板显示；右键菜单（显示面板/退出）。
+- 单实例运行；配置保存于 `%APPDATA%\Monitor\config.ini`。
+
+## 监控数据来源
+
+| 指标 | 来源 | 说明 |
+|---|---|---|
+| CPU 使用率 | PDH 性能计数器 `\Processor Information(_Total)\% Processor Utility` | 失败时回退 `GetSystemTimes()` 累计时间差分 |
+| 内存 | `GlobalMemoryStatusEx()` | 占用率 + 已用/总量，单次调用直接读取 |
+| 网速 | `GetIfTable2()` 累计收发字节差分 | 64 位计数器无回绕；只统计活动状态的以太网/Wi-Fi 网卡；换算为字节/秒 |
+| 磁盘占用 | PDH `\PhysicalDisk(_Total)\% Idle Time` | 利用率 = 100 − 空闲时间（NVMe 多队列空闲值可能 >100，需钳制） |
+| 磁盘读写速度 | PDH `\PhysicalDisk(_Total)\Disk Read/Write Bytes/sec` | 计数器自带速率计算 |
+| GPU 使用率/显存/温度/功率/风扇 | NVML（动态加载 `nvml.dll`） | 功率 `nvmlDeviceGetPowerUsage`、风扇 `nvmlDeviceGetFanSpeed`；无 NVIDIA 显卡时 GPU 使用率回退 PDH `\GPU Engine(*)\Utilization Percentage`（同任务管理器算法） |
+| CPU 温度/功率/风扇 | 辅助进程 `cputemp.exe`（LibreHardwareMonitor 0.9.7-pre，net10.0-windows） | 温度/功率读 CPU MSR/SMU，风扇读主板 SuperIO 传感器（需遍历 SubHardware，其 HardwareType 为 SuperIO）；需要管理员权限（UAC 确认一次）；拒绝提权或无数据时显示 `--`；需安装 .NET 10 Desktop Runtime |
+
+## 架构（参考 TrafficMonitor 的设计）
+
+```
+main.cpp            入口：托盘图标、定时器、消息循环、单实例、辅助进程管理
+collector.cpp       采集线程：定时器只置事件，线程执行采集后写全局快照并通知 UI
+pdh_query.cpp       PDH 性能计数器封装（单值 / 通配符实例数组）
+nvml_helper.cpp     NVML 动态加载封装
+taskbar_window.cpp  任务栏读数窗口（顶层透明悬浮窗覆盖任务栏托盘区左侧）
+panel_window.cpp    面板窗口（数据行 + GDI 曲线 + 设置控件）
+config.cpp          INI 配置与开机自启注册表
+```
+
+线程模型与 TrafficMonitor 一致：**UI 定时器触发 → 独立采集线程工作 → 完成后
+PostMessage 通知界面刷新**，采集不阻塞 UI。
+
+与 TrafficMonitor 的三点差异：
+
+1. 网速用 `GetIfTable2`（64 位计数器）替代 `GetIfTable`（32 位，4 GB 回绕需特判）；
+2. 任务栏读数用顶层悬浮窗覆盖任务栏区域，而非 `SetParent` 嵌入子窗口——
+   Win11 任务栏的合成渲染下嵌入的 layered 子窗口不显示（实测），悬浮方案更可靠；
+3. 面板窗口创建后必须调用 `SetWindowPos(..., SWP_FRAMECHANGED)` 重算窗口框架——
+   Win11 下带 `WS_CAPTION` 的窗口有时创建时不带非客户区（表现为标题栏丢失，实测）。
+
+## 构建
+
+依赖：Visual Studio 2022 Build Tools（C++ 工作负载）+ Windows SDK；
+CPU 温度辅助进程另需 .NET SDK 10（目标框架 net10.0-windows；0.9.7-pre 对 Zen 5
+温度读取有支持，net8 下其依赖的 System.Threading.AccessControl 11 会崩溃）。
+
+```bat
+:: 主程序（输出 build\monitor.exe）
+build.bat            :: 编译
+build.bat run        :: 编译并运行
+
+:: CPU 温度辅助进程（输出复制到 build\ 目录，与 monitor.exe 同目录）
+dotnet publish tools\cputemp -c Release -o build_sidecar
+copy build_sidecar\* build\
+```
+
+图标由 `tools\gen_icon.py` 生成（纯标准库）。
+
+## 使用
+
+- 直接运行 `build\monitor.exe`；首次启动显示面板并隐藏到托盘需点"隐藏到托盘"。
+- 任务栏读数与 TrafficMonitor 同时运行时会重叠（两者都锚定托盘区左侧），保留其一即可。
+- CPU 温度/功率/风扇：启动时辅助进程会请求一次 UAC 提权；点"是"后每秒更新，
+  点"否"则这三项显示 `--`（其余指标不受影响）。辅助进程意外退出时主程序会自动重启它。

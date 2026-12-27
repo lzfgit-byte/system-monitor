@@ -1,0 +1,260 @@
+// ============================================================
+// 系统监控 — 程序入口
+//
+// 架构：
+//   - 面板窗口（主窗口）承载消息循环、托盘图标与定时器
+//   - 采集线程按定时器触发收集 CPU/内存/网速/磁盘/GPU/温度
+//   - 任务栏读数窗口嵌入任务栏右侧（托盘区左边）
+// ============================================================
+
+#include "common.h"
+#include "config.h"
+#include "collector.h"
+#include "panel_window.h"
+#include "taskbar_window.h"
+#include <commctrl.h>
+#include <shellapi.h>
+#include <string>
+#include <cwchar>
+
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "comctl32.lib")
+
+// ---- 定时器 ID ----
+#define IDT_COLLECT    1    // 采样触发
+#define IDT_REPOSITION 2    // 任务栏几何检测
+
+static NOTIFYICONDATAW g_tray = {};
+static bool g_trayAdded = false;
+static HANDLE g_sidecarProcess = nullptr;
+static bool g_sidecarEverStarted = false;   // 首次提权启动是否成功
+static bool g_exiting = false;
+
+// ============================================================
+// 托盘图标
+// ============================================================
+
+static void AddTrayIcon(HINSTANCE hInst) {
+    ZeroMemory(&g_tray, sizeof(g_tray));
+    g_tray.cbSize = sizeof(g_tray);
+    g_tray.hWnd = g_panel.Hwnd();
+    g_tray.uID = 1;
+    g_tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    g_tray.uCallbackMessage = WM_TRAYICON;
+
+    HICON icon = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED));
+    g_tray.hIcon = icon ? icon : LoadIconW(nullptr, IDI_APPLICATION);
+
+    wcsncpy_s(g_tray.szTip, L"系统监控", _TRUNCATE);
+    g_trayAdded = (Shell_NotifyIconW(NIM_ADD, &g_tray) == TRUE);
+}
+
+static void RemoveTrayIcon() {
+    if (g_trayAdded) {
+        Shell_NotifyIconW(NIM_DELETE, &g_tray);
+        g_trayAdded = false;
+    }
+}
+
+void UpdateTrayTooltip() {
+    if (!g_trayAdded) return;
+
+    MonitorData d = g_collector.Snapshot();
+    wchar_t tip[128];
+
+    if (d.gpu_available && d.gpu_vram_total_mb > 0) {
+        swprintf(tip, 128,
+            L"CPU %d%%  内存 %d%%\n下载 %s  上传 %s\nGPU %d%%  显存 %s/%s\n温度 CPU %s  GPU %s",
+            d.cpu_usage, d.mem_usage,
+            FormatSpeed(d.net_down_bps).c_str(), FormatSpeed(d.net_up_bps).c_str(),
+            d.gpu_usage,
+            FormatSizeMb(d.gpu_vram_used_mb).c_str(), FormatSizeMb(d.gpu_vram_total_mb).c_str(),
+            FormatTemp(d.cpu_temp).c_str(), FormatTemp(d.gpu_temp).c_str());
+    } else {
+        swprintf(tip, 128,
+            L"CPU %d%%  内存 %d%%\n下载 %s  上传 %s\nGPU 温度 %s",
+            d.cpu_usage, d.mem_usage,
+            FormatSpeed(d.net_down_bps).c_str(), FormatSpeed(d.net_up_bps).c_str(),
+            FormatTemp(d.gpu_temp).c_str());
+    }
+
+    g_tray.uFlags = NIF_TIP;
+    wcsncpy_s(g_tray.szTip, tip, _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &g_tray);
+}
+
+// ============================================================
+// CPU 温度辅助进程（cputemp.exe，基于 LibreHardwareMonitor）
+// ============================================================
+
+static void StartCpuTempSidecar() {
+    if (!Config::Get().cpu_temp_sidecar) return;
+
+    std::wstring exe = ExeDirPath() + L"\\cputemp.exe";
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+
+    // CreateProcessW 对 requireAdministrator 的 exe 在非提权进程下可能
+    // 直接失败不弹 UAC；用 ShellExecuteExW + runas 标准触发提权
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe.c_str();
+    sei.nShow = SW_HIDE;
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    if (ShellExecuteExW(&sei)) {
+        g_sidecarProcess = sei.hProcess;
+        g_sidecarEverStarted = true;
+    }
+}
+
+static void StopCpuTempSidecar() {
+    if (g_sidecarProcess) {
+        TerminateProcess(g_sidecarProcess, 0);
+        WaitForSingleObject(g_sidecarProcess, 1000);
+        CloseHandle(g_sidecarProcess);
+        g_sidecarProcess = nullptr;
+    }
+}
+
+// 辅助进程在独立线程启动：其提权 UAC 弹窗不会阻塞主消息循环
+static DWORD WINAPI SidecarThreadProc(LPVOID) {
+    StartCpuTempSidecar();
+    return 0;
+}
+
+// 看门狗：辅助进程曾启动成功但后来退出（崩溃/被用户关掉）时自动重启；
+// 首次 UAC 被拒绝（从未启动成功）时不反复弹窗，等用户重启程序
+static void EnsureSidecarRunning() {
+    if (!Config::Get().cpu_temp_sidecar) return;
+    if (g_sidecarProcess) {
+        if (WaitForSingleObject(g_sidecarProcess, 0) != WAIT_OBJECT_0) return;  // 仍在运行
+        CloseHandle(g_sidecarProcess);
+        g_sidecarProcess = nullptr;
+    }
+    if (!g_sidecarEverStarted) return;
+    HANDLE t = CreateThread(nullptr, 0, SidecarThreadProc, nullptr, 0, nullptr);
+    if (t) CloseHandle(t);
+}
+
+static HANDLE g_sidecarThread = nullptr;
+
+// ============================================================
+// 全局回调
+// ============================================================
+
+void OnConfigChanged() {
+    const AppConfig& cfg = Config::Get();
+
+    // 重启采样定时器（同 ID 会自动替换间隔）
+    if (g_main_hwnd) {
+        SetTimer(g_main_hwnd, IDT_COLLECT, cfg.refresh_interval_ms, nullptr);
+    }
+
+    // 任务栏窗口显隐
+    if (cfg.taskbar_enabled) {
+        if (!g_taskbar.Hwnd()) {
+            g_taskbar.Create(GetModuleHandle(nullptr));
+        } else {
+            g_taskbar.Show(true);
+            g_taskbar.Refresh();
+        }
+    } else {
+        g_taskbar.Show(false);
+    }
+}
+
+void OnExit() {
+    if (g_exiting) return;
+    g_exiting = true;
+    PostQuitMessage(0);
+}
+
+// ============================================================
+// 入口
+// ============================================================
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+    SetProcessDPIAware();
+
+    INITCOMMONCONTROLSEX icc{};
+    icc.dwSize = sizeof(icc);
+    icc.dwICC = ICC_STANDARD_CLASSES;
+    InitCommonControlsEx(&icc);
+
+    // 单实例：已有实例运行时直接退出
+    HANDLE singleInstance = CreateMutexW(nullptr, FALSE, L"Local\\MonitorAppSingleInstance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        return 0;
+    }
+
+    Config::Load();
+    InitializeCriticalSection(&g_data_cs);
+
+    // 面板（主窗口）
+    if (!g_panel.Create(hInst)) {
+        wchar_t buf[128];
+        swprintf(buf, 128, L"面板窗口创建失败，GetLastError = %lu", GetLastError());
+        MessageBoxW(nullptr, buf, L"系统监控", MB_ICONERROR);
+        return 1;
+    }
+    g_main_hwnd = g_panel.Hwnd();
+
+    // 任务栏读数窗口
+    if (Config::Get().taskbar_enabled) {
+        g_taskbar.Create(hInst);
+    }
+
+    // 托盘图标
+    AddTrayIcon(hInst);
+
+    // 定时器：采样触发 + 任务栏几何检测
+    SetTimer(g_main_hwnd, IDT_COLLECT, Config::Get().refresh_interval_ms, nullptr);
+    SetTimer(g_main_hwnd, IDT_REPOSITION, 2000, nullptr);
+
+    // 启动采集线程并立即采一次
+    g_collector.Start();
+    g_collector.RequestSample();
+
+    // CPU 温度辅助进程
+    g_sidecarThread = CreateThread(nullptr, 0, SidecarThreadProc, nullptr, 0, nullptr);
+
+    // 首次启动显示面板
+    if (Config::Get().show_panel_on_start) {
+        g_panel.Show(true);
+    }
+
+    // 消息循环
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        if (msg.hwnd == g_main_hwnd && msg.message == WM_TIMER) {
+            if (msg.wParam == IDT_COLLECT) {
+                g_collector.RequestSample();
+        } else if (msg.wParam == IDT_REPOSITION) {
+            g_taskbar.RepositionIfNeeded();
+            EnsureSidecarRunning();
+        }
+            continue;   // 定时消息已处理，无需 TranslateMessage
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    // 清理
+    if (g_sidecarThread) {
+        WaitForSingleObject(g_sidecarThread, 2000);
+        CloseHandle(g_sidecarThread);
+        g_sidecarThread = nullptr;
+    }
+    StopCpuTempSidecar();
+    RemoveTrayIcon();
+    g_taskbar.Destroy();
+    g_collector.Stop();
+    Config::Save();
+    DeleteCriticalSection(&g_data_cs);
+    if (singleInstance) CloseHandle(singleInstance);
+
+    return static_cast<int>(msg.wParam);
+}
