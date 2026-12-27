@@ -52,6 +52,13 @@ struct MonitorData {
     // 风扇转速（RPM；-1 表示不可用）
     int gpu_fan_rpm = -1;
     int cpu_fan_rpm = -1;
+
+    // 本次运行累计统计（从启动到现在）
+    uint64_t uptime_seconds = 0;          // 运行时长（秒）
+    uint64_t total_disk_read_bytes = 0;   // 磁盘读取字节累计
+    uint64_t total_disk_write_bytes = 0;  // 磁盘写入字节累计
+    double cpu_energy_wh = 0;             // CPU 能量消耗累计（Wh）
+    double gpu_energy_wh = 0;             // GPU 能量消耗累计（Wh）
 };
 
 // ---- 任务栏显示项与模板占位符 ----

@@ -22,6 +22,8 @@ void Collector::Start() {
     if (m_running) return;
     m_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);   // 自动复位事件
     m_running = true;
+    m_start_tick = GetTickCount64();
+    m_last_collect_ms = 0;
     m_thread = CreateThread(nullptr, 0, CollectorThreadProc, this, 0, nullptr);
 }
 
@@ -71,6 +73,26 @@ void Collector::CollectAll() {
     CollectGpu(d);
     CollectCpuTemp(d);
     CollectCpuPowerFan(d);
+
+    // 本次运行累计统计：按采样间隔对磁盘速率与功率做积分
+    ULONGLONG nowMs = GetTickCount64();
+    if (m_last_collect_ms == 0) {
+        m_last_collect_ms = nowMs;
+    } else {
+        double dt = static_cast<double>(nowMs - m_last_collect_ms) / 1000.0;
+        if (dt > 0) {
+            m_total_read_bytes += static_cast<uint64_t>(d.disk_read_bps * dt);
+            m_total_write_bytes += static_cast<uint64_t>(d.disk_write_bps * dt);
+            if (d.cpu_power_w >= 0) m_cpu_energy_wh += d.cpu_power_w * dt / 3600.0;
+            if (d.gpu_power_w >= 0) m_gpu_energy_wh += d.gpu_power_w * dt / 3600.0;
+        }
+        m_last_collect_ms = nowMs;
+    }
+    d.uptime_seconds = static_cast<uint64_t>((nowMs - m_start_tick) / 1000);
+    d.total_disk_read_bytes = m_total_read_bytes;
+    d.total_disk_write_bytes = m_total_write_bytes;
+    d.cpu_energy_wh = m_cpu_energy_wh;
+    d.gpu_energy_wh = m_gpu_energy_wh;
 
     EnterCriticalSection(&g_data_cs);
     g_data = d;

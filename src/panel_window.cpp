@@ -23,6 +23,11 @@ static constexpr int ID_VAL_GPU_POWER = 111;
 static constexpr int ID_VAL_GPU_FAN = 112;
 static constexpr int ID_VAL_CPU_POWER = 113;
 static constexpr int ID_VAL_CPU_FAN = 114;
+static constexpr int ID_VAL_UPTIME = 115;          // 本次运行时长
+static constexpr int ID_VAL_DISK_READ_TOTAL = 116; // 磁盘读取累计
+static constexpr int ID_VAL_DISK_WRITE_TOTAL = 117;// 磁盘写入累计
+static constexpr int ID_VAL_CPU_ENERGY = 118;      // CPU 能量累计
+static constexpr int ID_VAL_GPU_ENERGY = 119;      // GPU 能量累计
 
 // 任务栏显示项的勾选/排序/标题设置已移到独立设置窗口（settings_window）
 static constexpr int ID_CHK_AUTOSTART = 124;
@@ -34,7 +39,7 @@ static constexpr int ID_MENU_SHOW = 150;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 static constexpr int CLIENT_W = 460;
-static constexpr int CLIENT_H = 610;   // 任务栏显示项设置移到独立窗口后，面板变矮
+static constexpr int CLIENT_H = 730;   // 含 5 行本次运行累计统计
 static constexpr int LABEL_X = 16;
 static constexpr int VALUE_X = 140;
 static constexpr int ROW_H = 24;
@@ -148,21 +153,24 @@ void PanelWindow::CreateFonts() {
 // ============================================================
 
 void PanelWindow::CreateControls() {
-    static const wchar_t* kRowLabels[13] = {
+    static const wchar_t* kRowLabels[18] = {
         L"CPU 使用率", L"CPU 功率", L"CPU 风扇", L"CPU 温度",
         L"内存", L"下载", L"上传",
         L"磁盘占用",
-        L"GPU 使用率", L"GPU 功率", L"GPU 风扇", L"GPU 显存", L"GPU 温度"
+        L"GPU 使用率", L"GPU 功率", L"GPU 风扇", L"GPU 显存", L"GPU 温度",
+        L"运行时长", L"磁盘读总量", L"磁盘写总量", L"CPU 能量消耗", L"GPU 能量消耗"
     };
-    static const int kValueIds[13] = {
+    static const int kValueIds[18] = {
         ID_VAL_CPU, ID_VAL_CPU_POWER, ID_VAL_CPU_FAN, ID_VAL_CPU_TEMP,
         ID_VAL_MEM, ID_VAL_DOWN, ID_VAL_UP,
         ID_VAL_DISK_USE,
-        ID_VAL_GPU_USE, ID_VAL_GPU_POWER, ID_VAL_GPU_FAN, ID_VAL_VRAM, ID_VAL_GPU_TEMP
+        ID_VAL_GPU_USE, ID_VAL_GPU_POWER, ID_VAL_GPU_FAN, ID_VAL_VRAM, ID_VAL_GPU_TEMP,
+        ID_VAL_UPTIME, ID_VAL_DISK_READ_TOTAL, ID_VAL_DISK_WRITE_TOTAL,
+        ID_VAL_CPU_ENERGY, ID_VAL_GPU_ENERGY
     };
 
     // 数据行：标签 + 数值
-    for (int i = 0; i < 13; ++i) {
+    for (int i = 0; i < 18; ++i) {
         int y = S(FIRST_ROW_Y + i * ROW_H);
 
         HWND lbl = CreateWindowW(L"STATIC", kRowLabels[i],
@@ -178,7 +186,7 @@ void PanelWindow::CreateControls() {
     }
 
     // 分隔线
-    int sepY = S(FIRST_ROW_Y + 13 * ROW_H + 4);
+    int sepY = S(FIRST_ROW_Y + 18 * ROW_H + 4);
     HWND sep = CreateWindowW(L"STATIC", L"",
         WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
         S(12), sepY, S(436), 2, m_hwnd, nullptr, m_inst, nullptr);
@@ -334,6 +342,28 @@ void PanelWindow::RefreshValues() {
         wcscpy_s(buf, L"--");
     }
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_CPU_FAN), buf);
+
+    // 本次运行累计统计
+    wchar_t up[64];
+    uint64_t sec = d.uptime_seconds;
+    if (sec >= 3600) {
+        swprintf(up, 64, L"%llu 小时 %llu 分", sec / 3600, (sec % 3600) / 60);
+    } else if (sec >= 60) {
+        swprintf(up, 64, L"%llu 分 %llu 秒", sec / 60, sec % 60);
+    } else {
+        swprintf(up, 64, L"%llu 秒", sec);
+    }
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_UPTIME), up);
+
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_DISK_READ_TOTAL),
+        FormatSizeMb(d.total_disk_read_bytes / (1024ull * 1024ull)).c_str());
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_DISK_WRITE_TOTAL),
+        FormatSizeMb(d.total_disk_write_bytes / (1024ull * 1024ull)).c_str());
+
+    swprintf(buf, 160, L"%.2f Wh", d.cpu_energy_wh);
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_CPU_ENERGY), buf);
+    swprintf(buf, 160, L"%.2f Wh", d.gpu_energy_wh);
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_GPU_ENERGY), buf);
 
     // 重绘曲线区域
     InvalidateRect(m_hwnd, &m_cpuGraphRect, FALSE);
@@ -614,6 +644,11 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         case ID_VAL_GPU_FAN: SetTextColor(dc, RGB(60, 60, 60)); break;      // 灰
         case ID_VAL_CPU_POWER: SetTextColor(dc, RGB(200, 120, 0)); break;   // 橙（与 CPU 一致）
         case ID_VAL_CPU_FAN: SetTextColor(dc, RGB(60, 60, 60)); break;      // 灰
+        case ID_VAL_UPTIME: SetTextColor(dc, RGB(90, 90, 90)); break;
+        case ID_VAL_DISK_READ_TOTAL: SetTextColor(dc, RGB(60, 60, 60)); break;
+        case ID_VAL_DISK_WRITE_TOTAL: SetTextColor(dc, RGB(60, 60, 60)); break;
+        case ID_VAL_CPU_ENERGY: SetTextColor(dc, RGB(200, 120, 0)); break;   // 橙（与 CPU 功率一致）
+        case ID_VAL_GPU_ENERGY: SetTextColor(dc, RGB(0, 130, 130)); break;   // 青（与 GPU 功率一致）
         default: SetTextColor(dc, RGB(0, 0, 0)); break;
         }
         return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
