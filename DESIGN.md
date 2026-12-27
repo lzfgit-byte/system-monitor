@@ -161,6 +161,8 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
 - `cputemp.csproj` 嵌入 `app.manifest`：`requestedExecutionLevel = requireAdministrator`；
 - 主程序用 `ShellExecuteExW` + 动词 `runas` + `SEE_MASK_NOCLOSEPROCESS` 启动它，
   在独立线程中调用，UAC 弹窗不阻塞消息循环；
+- 启动时通过 `lpParameters` 传入主程序自身 PID：辅助进程每秒自查该 PID 是否
+  存活，消失即自行退出（见 §5.6），保证主程序退出/被强杀后不残留；
 - **不能用 `CreateProcessW`**：对 requireAdministrator 的可执行文件，非提权父进程
   会直接失败且 often 不弹 UAC（实测返回 740），详见 §9 坑 3。
 
@@ -190,6 +192,12 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
 主程序 2 秒定时器中检查辅助进程句柄：曾启动成功但已退出（崩溃/被手动关闭）时
 自动重启（再次弹 UAC）；首次 UAC 被拒绝（从未启动成功）则不反复弹窗，
 等待用户重启主程序。
+
+辅助进程是提权进程，中等完整性级别的主程序/安装程序无法用 TerminateProcess/
+taskkill 杀它（Access denied），旧版主程序退出后残留会锁住 BlackSharp.*.dll，
+导致升级安装 DeleteFile 错误 5。现辅助进程随启动者 PID 自查自退出（正常退出/
+强杀/崩溃均不残留，实测强杀主程序后辅助进程随之消失）；安装脚本
+InitializeSetup 先 taskkill 同级别 monitor.exe 并等辅助进程自退再提取文件。
 
 ### 5.7 诊断入口
 
@@ -364,6 +372,10 @@ iscc 编译 `setup.iss`，产出 `dist\Monitor-Setup-<版本>.exe`。
   与程序内 `Config::SetAutostart` 同键同格式：带引号的完整路径）；卸载时删除该值；
 - `CloseApplications=yes`：安装时若程序在运行（monitor.exe 锁定自身），
   走重启管理器提示关闭；
+- `InitializeSetup`：提取文件前先 taskkill 同级别 monitor.exe/cputemp.exe 并
+  用 `ping -n 3` 阻塞约 2 秒等提权辅助进程自退出，避免其 DLL 被占用导致
+  DeleteFile 错误 5（Inno 常量须写 `{sys}\taskkill.exe`，缺闭合括号会报
+  Unknown constant）；
 - 版本号可外部覆盖：脚本用 `#ifndef MyAppVersion` 包住默认值，
   `iscc /DMyAppVersion=x.y.z` 或 bat 的第一个参数生效；
 - 主程序新增 VERSIONINFO 资源（`src/monitor.rc`，1.0.0.0），文件属性与
@@ -391,7 +403,8 @@ iscc 编译 `setup.iss`，产出 `dist\Monitor-Setup-<版本>.exe`。
 8. **NVMe 空闲时间 >100%**：多队列磁盘 `% Idle Time` 可超 100，占用率需钳制。
 9. **GPU 风扇 0 RPM 是真实值**：idle 风扇停转模式，NVML 返回 0，不是读取失败。
 10. **提权进程清理**：普通 shell 无法 taskkill 提权的 cputemp，需
-    `Start-Process taskkill -Verb RunAs`。
+    `Start-Process taskkill -Verb RunAs`。根治靠辅助进程随启动者 PID 自查
+    自退出（§5.6），不再依赖外部杀进程。
 11. **DPI**：主进程 `SetProcessDPIAware()` + manifest 声明；全部布局常量
     以 96 DPI 基准乘缩放系数。
 12. **colorkey 透明像素不接收鼠标**：读窗背景为色键抠像，鼠标只有落在文字
