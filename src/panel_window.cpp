@@ -305,7 +305,9 @@ void PanelWindow::RefreshValues() {
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_GPU_USE), buf);
 
     if (d.gpu_vram_total_mb > 0) {
-        swprintf(buf, 160, L"%s / %s",
+        // 百分比为主，括号内保留已用/总量明细（与内存行口径一致）
+        int pct = static_cast<int>(d.gpu_vram_used_mb * 100 / d.gpu_vram_total_mb);
+        swprintf(buf, 160, L"%d %%   (%s / %s)", pct,
             FormatSizeMb(d.gpu_vram_used_mb).c_str(), FormatSizeMb(d.gpu_vram_total_mb).c_str());
     } else {
         wcscpy_s(buf, L"--");

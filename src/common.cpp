@@ -176,8 +176,9 @@ std::wstring TaskItemValue(int item, const MonitorData& d) {
         else wcscpy_s(buf, L"--");
         return buf;
     case ITEM_VRAM:
+        // 显存以占用百分比显示（与 CPU/内存使用率口径一致）
         if (d.gpu_vram_total_mb > 0)
-            swprintf(buf, 96, L"%.1f/%.1f G", d.gpu_vram_used_mb / 1024.0, d.gpu_vram_total_mb / 1024.0);
+            swprintf(buf, 96, L"%d %%", static_cast<int>(d.gpu_vram_used_mb * 100 / d.gpu_vram_total_mb));
         else wcscpy_s(buf, L"--");
         return buf;
     case ITEM_GPU_TEMP: return FormatTemp(d.gpu_temp);
