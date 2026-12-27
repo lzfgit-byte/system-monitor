@@ -170,33 +170,105 @@ static void PrepareGraphArea(HDC dc, const RECT& rc) {
     DeleteObject(borderPen);
 }
 
-// 每日折线：第 i 天映射到 x = left + w * i / (n-1)
-static void DrawDayPoints(HDC dc, const RECT& rc, const double* vals,
-    int n, double maxVal, COLORREF color) {
-    int w = rc.right - rc.left;
-    int h = rc.bottom - rc.top;
+// 柱顶标注的紧凑格式：≥1 万用"万"，≥100 取整，其余一位小数
+static std::wstring BarLabel(double v) {
+    if (v < 0) v = 0;
+    wchar_t buf[32];
+    if (v >= 10000) swprintf(buf, 32, L"%.1f万", v / 10000.0);
+    else if (v >= 100) swprintf(buf, 32, L"%.0f", v);
+    else swprintf(buf, 32, L"%.1f", v);
+    return buf;
+}
 
-    HPEN pen = CreatePen(PS_SOLID, 2, color);
-    HPEN oldPen = static_cast<HPEN>(SelectObject(dc, pen));
+// 分组柱状图：每天两根柱并排，柱顶标注实际数值。
+// 天数多时标注可能互相重叠，自动上移错开避让。
+static void DrawDayBars(HDC dc, const RECT& rc, const double* valsA, const double* valsB,
+    int n, double maxVal, COLORREF colorA, COLORREF colorB, HFONT font, int scalePct) {
+    const int w = rc.right - rc.left;
+    const int baseline = rc.bottom - MulDiv(16, scalePct, 100);  // 底部日期刻度带
+    const int plotTop = rc.top + MulDiv(14, scalePct, 100);      // 顶部数值标注带
+    int plotH = baseline - plotTop;
+    if (plotH < 10) plotH = 10;
+
+    const int slotW = std::max(1, w / n);
+    const int gap = std::max(2, std::min(MulDiv(8, scalePct, 100), slotW / 4));
+    const int barW = std::max(2, std::min(MulDiv(14, scalePct, 100), (slotW - gap) / 2));
+    const int groupW = 2 * barW + gap;
+
+    HFONT oldFont = static_cast<HFONT>(SelectObject(dc, font));
+    SetBkMode(dc, TRANSPARENT);
+    SIZE ext{};
+    GetTextExtentPoint32W(dc, L"0.0", 3, &ext);
+    const int textH = ext.cy;
+
+    struct Label { int x = 0, y = 0, cx = 0; COLORREF color = 0; std::wstring text; };
+    std::vector<Label> labels;
+    labels.reserve(static_cast<size_t>(2) * n);
+
+    HBRUSH brushA = CreateSolidBrush(colorA);
+    HBRUSH brushB = CreateSolidBrush(colorB);
 
     for (int i = 0; i < n; ++i) {
-        int x = (n > 1) ? rc.left + w * i / (n - 1) : rc.left + w / 2;
-        double v = vals[i];
-        if (v < 0) v = 0;
-        int y = rc.bottom - 3 - static_cast<int>(v / maxVal * (h - 6));
-        if (i == 0) MoveToEx(dc, x, y, nullptr);
-        else LineTo(dc, x, y);
-        // 数据点标记：天粒度数据稀疏，圆点保证单天/断档也可见
-        HBRUSH dot = CreateSolidBrush(color);
-        HBRUSH oldDot = static_cast<HBRUSH>(SelectObject(dc, dot));
-        RECT dr{ x - 2, y - 2, x + 2, y + 2 };
-        FillRect(dc, &dr, dot);
-        SelectObject(dc, oldDot);
-        DeleteObject(dot);
+        const int slotLeft = rc.left + slotW * i;
+        const int groupX = slotLeft + (slotW - groupW) / 2;
+        for (int s = 0; s < 2; ++s) {
+            const double v = (s == 0) ? valsA[i] : valsB[i];
+            const double vv = (v < 0) ? 0 : v;
+            const int barX = groupX + s * (barW + gap);
+            int barTop = baseline - static_cast<int>(vv / maxVal * plotH);
+            if (vv > 0 && barTop >= baseline) barTop = baseline - 1;  // 极小值保底 1 px
+            if (vv > 0) {
+                RECT r{ barX, barTop, barX + barW, baseline };
+                HBRUSH b = (s == 0) ? brushA : brushB;
+                HBRUSH ob = static_cast<HBRUSH>(SelectObject(dc, b));
+                FillRect(dc, &r, b);
+                SelectObject(dc, ob);
+            }
+
+            // 标注：柱顶上方居中，水平钳制在绘图区内
+            Label lb;
+            lb.text = BarLabel(vv);
+            SIZE le{};
+            GetTextExtentPoint32W(dc, lb.text.c_str(),
+                static_cast<int>(lb.text.size()), &le);
+            lb.cx = le.cx;
+            lb.color = (s == 0) ? colorA : colorB;
+            lb.x = barX + barW / 2 - lb.cx / 2;
+            if (lb.x < rc.left + 1) lb.x = rc.left + 1;
+            if (lb.x + lb.cx > rc.right - 1) lb.x = rc.right - 1 - lb.cx;
+            lb.y = barTop - textH - 2;
+            labels.push_back(lb);
+        }
     }
 
-    SelectObject(dc, oldPen);
-    DeleteObject(pen);
+    DeleteObject(brushA);
+    DeleteObject(brushB);
+
+    // 避让：标注重叠时逐层上移（最多 8 次），保证都读得清
+    std::vector<Label> placed;
+    placed.reserve(labels.size());
+    for (const Label& lb : labels) {
+        int y = lb.y;
+        for (int tries = 0; tries < 8 && y > rc.top + 1; ++tries) {
+            bool hit = false;
+            for (const Label& pl : placed) {
+                if (lb.x < pl.x + pl.cx + 1 && lb.x + lb.cx + 1 > pl.x &&
+                    y < pl.y + textH + 1 && y + textH + 1 > pl.y) { hit = true; break; }
+            }
+            if (!hit) break;
+            y -= textH + 2;
+        }
+        Label fixed = lb;
+        fixed.y = y;
+        placed.push_back(fixed);
+    }
+
+    for (const Label& lb : placed) {
+        SetTextColor(dc, lb.color);
+        TextOutW(dc, lb.x, lb.y, lb.text.c_str(), static_cast<int>(lb.text.size()));
+    }
+
+    SelectObject(dc, oldFont);
 }
 
 // 底部日期刻度：首/四分位/中/四分之三/尾，显示 MM-DD
@@ -211,7 +283,8 @@ static void DrawDayTicks(HDC dc, const RECT& rc, const std::vector<DayRecord>& d
     for (int t = 0; t < 5; ++t) {
         int idx = ticks[t];
         if (idx < 0 || idx >= n) continue;
-        int x = (n > 1) ? rc.left + w * idx / (n - 1) : rc.left + w / 2;
+        // 柱状图为分类轴：刻度对齐该天槽的中心
+        int x = rc.left + w * (2 * idx + 1) / (2 * n);
         // 日期形如 2026-12-27，取 MM-DD
         std::wstring label = (days[idx].date.size() >= 10)
             ? days[idx].date.substr(5, 5) : days[idx].date;
@@ -255,13 +328,13 @@ void HistoryWindow::DrawCharts(HDC dc) {
     maxEnergy *= 1.1;
 
     PrepareGraphArea(dc, m_diskRect);
-    DrawDayPoints(dc, m_diskRect, rd, n, maxDisk, RGB(50, 130, 230));
-    DrawDayPoints(dc, m_diskRect, wr, n, maxDisk, RGB(220, 80, 60));
+    DrawDayBars(dc, m_diskRect, rd, wr, n, maxDisk,
+        RGB(50, 130, 230), RGB(220, 80, 60), m_fontSmall, m_scalePct);
     DrawDayTicks(dc, m_diskRect, days, n, m_fontSmall);
 
     PrepareGraphArea(dc, m_energyRect);
-    DrawDayPoints(dc, m_energyRect, ce, n, maxEnergy, RGB(200, 120, 0));
-    DrawDayPoints(dc, m_energyRect, ge, n, maxEnergy, RGB(0, 130, 130));
+    DrawDayBars(dc, m_energyRect, ce, ge, n, maxEnergy,
+        RGB(200, 120, 0), RGB(0, 130, 130), m_fontSmall, m_scalePct);
     DrawDayTicks(dc, m_energyRect, days, n, m_fontSmall);
 
     // 安装以来终身累计
