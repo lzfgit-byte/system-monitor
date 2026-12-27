@@ -15,6 +15,7 @@
 #include "settings_window.h"
 #include "history_window.h"
 #include "stats_store.h"
+#include "app_version.h"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <string>
@@ -68,10 +69,10 @@ void UpdateTrayTooltip() {
     if (!g_trayAdded) return;
 
     MonitorData d = g_collector.Snapshot();
-    wchar_t tip[128];
+    wchar_t tip[160];
 
     if (d.gpu_available && d.gpu_vram_total_mb > 0) {
-        swprintf(tip, 128,
+        swprintf(tip, 160,
             L"CPU %d%%  内存 %d%%\n下载 %s  上传 %s\nGPU %d%%  显存 %s/%s\n温度 CPU %s  GPU %s",
             d.cpu_usage, d.mem_usage,
             FormatSpeed(d.net_down_bps).c_str(), FormatSpeed(d.net_up_bps).c_str(),
@@ -79,12 +80,13 @@ void UpdateTrayTooltip() {
             FormatSizeMb(d.gpu_vram_used_mb).c_str(), FormatSizeMb(d.gpu_vram_total_mb).c_str(),
             FormatTemp(d.cpu_temp).c_str(), FormatTemp(d.gpu_temp).c_str());
     } else {
-        swprintf(tip, 128,
+        swprintf(tip, 160,
             L"CPU %d%%  内存 %d%%\n下载 %s  上传 %s\nGPU 温度 %s",
             d.cpu_usage, d.mem_usage,
             FormatSpeed(d.net_down_bps).c_str(), FormatSpeed(d.net_up_bps).c_str(),
             FormatTemp(d.gpu_temp).c_str());
     }
+    wcscat_s(tip, 160, L"\n版本 " APP_VERSION_W);
 
     g_tray.uFlags = NIF_TIP;
     wcsncpy_s(g_tray.szTip, tip, _TRUNCATE);

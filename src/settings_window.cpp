@@ -2,6 +2,7 @@
 #include "config.h"
 #include "collector.h"
 #include "taskbar_window.h"
+#include "app_version.h"
 #include <cwchar>
 #include <algorithm>
 #include <commdlg.h>
@@ -73,7 +74,7 @@ bool SettingsWindow::Create(HINSTANCE hInst) {
     AdjustWindowRectEx(&rc, style, FALSE, 0);
 
     m_hwnd = CreateWindowExW(
-        0, L"MonitorSettingsWindow", L"任务栏显示设置",
+        0, L"MonitorSettingsWindow", L"任务栏显示设置 版本 " APP_VERSION_W,
         style,
         CW_USEDEFAULT, CW_USEDEFAULT,
         rc.right - rc.left, rc.bottom - rc.top,

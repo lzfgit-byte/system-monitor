@@ -5,6 +5,7 @@
 #include "taskbar_window.h"
 #include "settings_window.h"
 #include "history_window.h"
+#include "app_version.h"
 #include <cwchar>
 #include <algorithm>
 
@@ -107,6 +108,7 @@ static const GroupDef kGroups[] = {
 };
 static constexpr int GROUP_COUNT = 5;
 static constexpr int ID_HEADER_BASE = 170;   // 分组标题控件 ID 起点
+static constexpr int ID_VER_LABEL = 199;     // 版本号小字标签
 
 // 刷新间隔选项（毫秒）
 static constexpr int kIntervalOptions[4] = { 500, 1000, 2000, 5000 };
@@ -311,6 +313,13 @@ void PanelWindow::CreateControls() {
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_CLOSE)),
         m_inst, nullptr);
     SendMessageW(m_btnClose, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
+
+    // 版本号小字（灰色），便于确认当前安装的版本
+    HWND ver = CreateWindowW(L"STATIC", L"版本 " APP_VERSION_W,
+        WS_CHILD | WS_VISIBLE, leftPad, btnY + S(34), S(200), S(16),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_VER_LABEL)),
+        m_inst, nullptr);
+    SendMessageW(ver, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 }
 
 // 实测三列网格宽度：标签列取最宽标签，数值列取最坏值文本宽度，
@@ -357,7 +366,7 @@ void PanelWindow::MeasureLayout() {
         int rows = (kGroups[g].count + COLS - 1) / COLS;
         h += HEADER_H + rows * ROW_H + GROUP_GAP;
     }
-    h += 2 + 10 + 22 + 12 + 28 + 16;   // 分隔线+间距+自启行+间距+按钮行+底边距
+    h += 2 + 10 + 22 + 12 + 28 + S(34) + S(16) + 8;   // 分隔线+间距+自启行+间距+按钮行+版本行+底边距
     m_clientH = h;
 }
 
@@ -631,6 +640,7 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         case ID_VAL_DISK_WRITE_TOTAL: SetTextColor(dc, RGB(60, 60, 60)); break;
         case ID_VAL_CPU_ENERGY: SetTextColor(dc, RGB(200, 120, 0)); break;   // 橙（与 CPU 功率一致）
         case ID_VAL_GPU_ENERGY: SetTextColor(dc, RGB(0, 130, 130)); break;   // 青（与 GPU 功率一致）
+        case ID_VER_LABEL: SetTextColor(dc, RGB(120, 120, 120)); break;      // 版本小字灰
         default: SetTextColor(dc, RGB(0, 0, 0)); break;
         }
         return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));

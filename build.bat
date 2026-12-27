@@ -44,6 +44,7 @@ if "%V3%"=="" set "V3=0"
 if "%V4%"=="" set "V4=0"
 > build\app_version.h echo #define APP_VERSION_NUM %V1%,%V2%,%V3%,%V4%
 >> build\app_version.h echo #define APP_VERSION_STR "%V1%.%V2%.%V3%.%V4%"
+>> build\app_version.h echo #define APP_VERSION_W L"%V1%.%V2%.%V3%.%V4%"
 echo Version: %VERSION%
 
 rem ---- compile resources (manifest + icon), rc.exe comes from Windows SDK ----
@@ -61,7 +62,7 @@ if defined RC (
 )
 
 rem ---- compile ----
-cl /nologo /W3 /O2 /MT /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE ^
+cl /nologo /W3 /O2 /MT /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE /I build ^
    /Fo:build\ /Fe:build\monitor.exe ^
    src\common.cpp src\config.cpp src\pdh_query.cpp src\nvml_helper.cpp ^
    src\collector.cpp src\taskbar_window.cpp src\panel_window.cpp ^
