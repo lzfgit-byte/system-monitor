@@ -28,6 +28,8 @@ PrivilegesRequired=lowest
 DefaultDirName={code:GetInstallDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
+; 强制显示"选择安装位置"页（默认 auto 在升级场景可能隐藏），目录预填已安装路径
+DisableDirPage=no
 
 OutputDir=..\dist
 OutputBaseFilename={#MyAppEnName}-Setup-{#MyAppVersion}
