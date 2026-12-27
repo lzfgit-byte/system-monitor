@@ -349,9 +349,12 @@ static BOOL CALLBACK FullscreenProbeProc(HWND h, LPARAM lp) {
     if (GetClassNameW(h, cls, 64)) {
         // 桌面/壳层/自身窗口跳过；TextInputHost（Windows 输入体验）的
         // CoreWindow 常驻可见且恒覆盖全屏，也在跳过之列
+        // ShellHandwritingCanvas（TabTip 手写面板画布）常驻可见且矩形覆盖整屏，
+        // 会被几何探测误判为全屏应用，带 GUID 后缀故按前缀匹配跳过
         bool skip = !wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") ||
             !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd") ||
             !wcscmp(cls, L"Windows.UI.Core.CoreWindow") ||
+            !wcsncmp(cls, L"ShellHandwritingCanvas", 22) ||
             !wcscmp(cls, kWndClass) || !wcscmp(cls, L"MonitorHoverWindow") ||
             !wcscmp(cls, L"MonitorPanelWindow") || !wcscmp(cls, L"MonitorSettingsWindow") ||
             !wcscmp(cls, L"MonitorHistoryWindow");
