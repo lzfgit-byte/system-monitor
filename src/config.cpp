@@ -5,14 +5,36 @@
 #include <vector>
 
 static AppConfig g_config;
+static std::wstring g_path;   // 当前生效的配置文件路径（空 = 用默认值）
 
 AppConfig& Config::Get() {
     return g_config;
 }
 
 std::wstring Config::ConfigPath() {
+    if (!g_path.empty()) return g_path;
     return AppDataDir() + L"\\config.ini";
 }
+
+// 引导文件：默认目录下的 config_path.txt，记录自定义配置文件路径
+static std::wstring BootstrapPath() {
+    return AppDataDir() + L"\\config_path.txt";
+}
+
+static std::wstring TrimWhitespace(const std::wstring& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (s[a] == L' ' || s[a] == L'\t' || s[a] == L'\r' || s[a] == L'\n')) ++a;
+    while (b > a && (s[b - 1] == L' ' || s[b - 1] == L'\t' || s[b - 1] == L'\r' || s[b - 1] == L'\n')) --b;
+    return s.substr(a, b - a);
+}
+
+static void EnsureDirForFile(const std::wstring& path) {
+    size_t pos = path.find_last_of(L'\\');
+    if (pos == std::wstring::npos) return;
+    CreateDirectoryW(path.substr(0, pos).c_str(), nullptr);
+}
+
+static void SaveTo(const std::wstring& path);   // 定义在 Save 之后
 
 // ---- INI 读取 ----
 
@@ -63,6 +85,27 @@ static void SetDefaultSelection(std::vector<uint8_t>& sel) {
 }
 
 void Config::Load() {
+    // 解析配置文件路径：引导文件优先（其目录必须存在，否则回退默认）
+    g_path.clear();
+    HANDLE hb = CreateFileW(BootstrapPath().c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hb != INVALID_HANDLE_VALUE) {
+        wchar_t buf[512] = {};
+        DWORD got = 0;
+        ReadFile(hb, buf, sizeof(buf) - sizeof(wchar_t), &got, nullptr);
+        CloseHandle(hb);
+        buf[got / sizeof(wchar_t)] = L'\0';
+        std::wstring p = TrimWhitespace(buf);
+        if (!p.empty()) {
+            size_t pos = p.find_last_of(L'\\');
+            if (pos != std::wstring::npos &&
+                GetFileAttributesW(p.substr(0, pos).c_str()) != INVALID_FILE_ATTRIBUTES) {
+                g_path = p;
+            }
+        }
+    }
+    if (g_path.empty()) g_path = AppDataDir() + L"\\config.ini";
+
     g_config.refresh_interval_ms = ReadInt(L"general", L"refresh_interval_ms", 1000);
     if (g_config.refresh_interval_ms < 200) g_config.refresh_interval_ms = 200;
     if (g_config.refresh_interval_ms > 10000) g_config.refresh_interval_ms = 10000;
@@ -156,8 +199,30 @@ void Config::Load() {
 }
 
 void Config::Save() {
-    const std::wstring path = ConfigPath();
+    SaveTo(ConfigPath());
+}
 
+void Config::SaveAs(const std::wstring& path) {
+    if (!path.empty()) SaveTo(path);
+}
+
+void Config::SetPath(const std::wstring& path) {
+    if (path.empty()) return;
+    g_path = path;
+    EnsureDirForFile(g_path);
+    // 写引导文件（记住自定义路径）
+    HANDLE hb = CreateFileW(BootstrapPath().c_str(), GENERIC_WRITE, 0,
+        nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hb != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(hb, g_path.c_str(),
+            static_cast<DWORD>(g_path.size() * sizeof(wchar_t)), &written, nullptr);
+        CloseHandle(hb);
+    }
+    SaveTo(g_path);
+}
+
+static void SaveTo(const std::wstring& path) {
     WritePrivateProfileStringW(L"general", L"refresh_interval_ms",
         std::to_wstring(g_config.refresh_interval_ms).c_str(), path.c_str());
     WritePrivateProfileStringW(L"general", L"autostart",

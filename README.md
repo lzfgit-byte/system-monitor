@@ -35,7 +35,9 @@ CPU 温度/功率/风扇由一个提权的 .NET 辅助进程读取（需 .NET 10
   示例模板行：`CPU: $cpu  温度 $cputemp  功率 $cpupower  风扇 $cpufan`。
   不可用的值显示 `--`。
 - **托盘图标**：悬停显示摘要提示；左键切换面板显示；右键菜单（显示面板/退出）。
-- 单实例运行；配置保存于 `%APPDATA%\Monitor\config.ini`。
+- 单实例运行；配置保存于 `%APPDATA%\Monitor\config.ini`，可在设置窗口中
+  更改保存位置（"浏览..."，新路径记录在 `%APPDATA%\Monitor\config_path.txt`
+  引导文件中）或"导出..."另存一份副本（用于备份/分享，不改变生效路径）。
 
 ## 监控数据来源
 

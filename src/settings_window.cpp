@@ -4,6 +4,9 @@
 #include "taskbar_window.h"
 #include <cwchar>
 #include <algorithm>
+#include <commdlg.h>
+
+#pragma comment(lib, "comdlg32.lib")
 
 SettingsWindow g_settings;
 
@@ -19,16 +22,19 @@ static constexpr int ID_HINT2 = 301;
 static constexpr int ID_DETAIL = 302;
 static constexpr int ID_RESTORE = 310;
 static constexpr int ID_CLOSE = 311;
+static constexpr int ID_BROWSE = 312;
+static constexpr int ID_EXPORT = 313;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 static constexpr int CLIENT_W = 460;
-static constexpr int CLIENT_H = 708;
+static constexpr int CLIENT_H = 728;
 static constexpr int X = 16;
 static constexpr int ROW_H = 26;
 static constexpr int FIRST_ROW_Y = 64;
 static constexpr int DETAIL_CAP_Y = 482;
 static constexpr int DETAIL_EDIT_Y = 542;
-static constexpr int BTN_Y = 664;
+static constexpr int PATH_ROW_Y = 654;
+static constexpr int BTN_Y = 684;
 
 #define S(v) MulDiv((v), m_scalePct, 100)
 
@@ -223,6 +229,32 @@ void SettingsWindow::CreateControls() {
         m_inst, nullptr);
     SendMessageW(m_editDetail, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
+    // 配置文件路径行：只读显示 + 浏览（更改保存位置）+ 导出（另存副本）
+    HWND pathLbl = CreateWindowW(L"STATIC", L"配置文件:",
+        WS_CHILD | WS_VISIBLE, S(X), S(PATH_ROW_Y + 4), S(64), S(20),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(pathLbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_editPath = CreateWindowW(L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | ES_READONLY | ES_AUTOHSCROLL,
+        S(84), S(PATH_ROW_Y), S(240), S(24),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(m_editPath, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    HWND browse = CreateWindowW(L"BUTTON", L"浏览...",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        S(330), S(PATH_ROW_Y), S(62), S(24),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BROWSE)),
+        m_inst, nullptr);
+    SendMessageW(browse, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    HWND exportBtn = CreateWindowW(L"BUTTON", L"导出...",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        S(398), S(PATH_ROW_Y), S(56), S(24),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_EXPORT)),
+        m_inst, nullptr);
+    SendMessageW(exportBtn, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
     // 按钮
     HWND restore = CreateWindowW(L"BUTTON", L"恢复默认",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
@@ -274,6 +306,8 @@ void SettingsWindow::RefreshFromConfig() {
         detail += cfg.detailLines[i];
     }
     SetWindowTextW(m_editDetail, detail.c_str());
+
+    SetWindowTextW(m_editPath, Config::ConfigPath().c_str());
 
     m_syncing = false;
     UpdateOddHint();
@@ -390,6 +424,27 @@ void SettingsWindow::OnCommand(int ctrlId, int notify) {
         if (cfg.detailLines.size() > 32) cfg.detailLines.resize(32);
         Config::Save();
         if (g_hover.IsVisible()) g_hover.RefreshContent(g_taskbar.Hwnd());
+        return;
+    }
+
+    if (ctrlId == ID_BROWSE || ctrlId == ID_EXPORT) {
+        wchar_t file[MAX_PATH] = {};
+        lstrcpynW(file, ctrlId == ID_BROWSE ? L"config.ini" : L"config_export.ini", MAX_PATH);
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = m_hwnd;
+        ofn.lpstrFilter = L"配置文件 (*.ini)\0*.ini\0所有文件 (*.*)\0*.*\0\0";
+        ofn.lpstrFile = file;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
+        if (GetSaveFileNameW(&ofn)) {
+            if (ctrlId == ID_BROWSE) {
+                Config::SetPath(file);   // 写引导文件并立即保存到新的位置
+                RefreshFromConfig();
+            } else {
+                Config::SaveAs(file);   // 导出副本，不改变生效路径
+            }
+        }
         return;
     }
 

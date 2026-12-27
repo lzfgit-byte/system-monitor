@@ -30,6 +30,12 @@ AppConfig& Get();
 
 std::wstring ConfigPath();
 
+// 把当前配置另存到指定路径（导出副本，不改变生效路径）
+void SaveAs(const std::wstring& path);
+
+// 更改配置文件保存位置：写引导文件 config_path.txt 并立即保存到新的路径
+void SetPath(const std::wstring& path);
+
 // 恢复任务栏显示默认值：顺序、勾选、标题、悬浮模板
 void ResetTaskbarItems();
 
