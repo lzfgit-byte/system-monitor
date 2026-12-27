@@ -76,13 +76,13 @@ var
   loc: String;
 begin
   Result := ExpandConstant('{userpf}\Monitor');
-  if RegQueryValueString(HKCU, UninstallSubKey, 'Inno Setup: App Path', loc) and
+  if RegQueryStringValue(HKCU, UninstallSubKey, 'Inno Setup: App Path', loc) and
      (Length(loc) > 0) then
   begin
     Result := loc;
     Exit;
   end;
-  if RegQueryValueString(HKCU, UninstallSubKey, 'InstallLocation', loc) then
+  if RegQueryStringValue(HKCU, UninstallSubKey, 'InstallLocation', loc) then
   begin
     while (Length(loc) > 0) and (loc[Length(loc)] = '\') do Delete(loc, Length(loc), 1);
     if Length(loc) > 0 then Result := loc;
