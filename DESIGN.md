@@ -318,6 +318,13 @@ api_url=http://127.0.0.1:8080 ; LLM 推理服务地址，留空 = 不监控生�
 → 链接 `user32 gdi32 shell32 advapi32 iphlpapi pdh comctl32 winhttp`，
 `/SUBSYSTEM:WINDOWS`。输出 `build\monitor.exe`。
 
+**版本号单一来源**：根目录 `VERSION` 文件（如 `1.1.0`）。`build.bat` 读取它
+（可用参数或 `MONITOR_VERSION` 环境变量覆盖），拆成四段生成
+`build\app_version.h`（`APP_VERSION_NUM` / `APP_VERSION_STR` 宏），
+`src/monitor.rc` 以 `#include` 引用，exe 文件属性版本因此始终等于发版版本；
+`make_installer.bat` 默认读同一文件，安装包命名/显示版本与 exe 资源同源。
+发版流程：改 `VERSION` 文件并提交 → 跑 `make_installer.bat`（不带参数）。
+
 注意：`build.bat` 必须保持 **ASCII + CRLF**（cmd 解析）；源文件含中文，
 编译必须带 `/utf-8`；`collector.h` 的头文件包含顺序有要求
 （`ws2def.h`/`ws2ipdef.h`/`ifdef.h` 先于 `iphlpapi.h`）。

@@ -2,14 +2,16 @@
 setlocal
 rem ============================================================
 rem  Monitor installer build script
-rem  Usage:  make_installer.bat [version]    (default 1.0.0)
+rem  Usage:  make_installer.bat [version]    (default: root VERSION file)
 rem  Output: dist\Monitor-Setup-<version>.exe
 rem  Requires: VS 2022 Build Tools, .NET SDK 10, Inno Setup 6
 rem            (winget install -e --id JRSoftware.InnoSetup)
 rem ============================================================
 
 set "VERSION=%~1"
-if "%VERSION%"=="" set "VERSION=1.0.0"
+if not defined VERSION if exist VERSION set /p VERSION=<VERSION
+if not defined VERSION set "VERSION=1.0.0"
+set "MONITOR_VERSION=%VERSION%"
 
 cd /d "%~dp0.."
 

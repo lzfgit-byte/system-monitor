@@ -120,13 +120,16 @@ copy build_sidecar\* build\
 installer\make_installer.bat [版本号]
 ```
 
+不传版本号时读根目录 `VERSION` 文件——它也是 exe 文件属性版本的单一来源
+（`build.bat` 据其生成版本资源头），安装包命名/显示版本与 exe 资源同源。
+
 脚本依次：编译主程序 → 发布辅助进程到 `dist\sidecar` → 过滤中间产物后
 暂存到 `dist\stage` → 用 iscc 编译，产出 **`dist\Monitor-Setup-<版本号>.exe`**。
 
 安装包为**按用户安装**（装到 `%LOCALAPPDATA%\Programs\Monitor`，安装/卸载
 都不需要管理员权限），中文/英文双语言向导，可选桌面快捷方式与"开机自动运行"
 （写 HKCU Run，与程序内设置同一键值格式）。卸载不删除 `%APPDATA%\Monitor`
-下的配置与累计统计。主程序带版本信息资源（1.0.0.0），文件属性可见版本。
+下的配置与累计统计。主程序带版本信息资源（如 1.1.0.0），文件属性可见版本。
 
 ## 使用
 

@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <verrsrc.h>
+#include "app_version.h"   // build.bat generates from root VERSION file
 
 // 应用程序清单（DPI 感知 + 视觉样式 v6）
 1 24 "monitor.manifest"
@@ -9,8 +10,8 @@
 
 // 版本信息（文件属性与安装包显示用）
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION APP_VERSION_NUM
+ PRODUCTVERSION APP_VERSION_NUM
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -23,11 +24,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Monitor Project"
             VALUE "FileDescription", "System Monitor"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "FileVersion", APP_VERSION_STR
             VALUE "InternalName", "monitor"
             VALUE "OriginalFilename", "monitor.exe"
             VALUE "ProductName", "Monitor"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "ProductVersion", APP_VERSION_STR
         END
     END
     BLOCK "VarFileInfo"
