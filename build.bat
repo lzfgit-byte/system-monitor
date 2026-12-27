@@ -34,7 +34,8 @@ rem ---- compile ----
 cl /nologo /W3 /O2 /MT /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE ^
    /Fo:build\ /Fe:build\monitor.exe ^
    src\common.cpp src\config.cpp src\pdh_query.cpp src\nvml_helper.cpp ^
-   src\collector.cpp src\taskbar_window.cpp src\panel_window.cpp src\main.cpp ^
+   src\collector.cpp src\taskbar_window.cpp src\panel_window.cpp ^
+   src\settings_window.cpp src\main.cpp ^
    %RES% ^
    /link user32.lib gdi32.lib shell32.lib advapi32.lib iphlpapi.lib pdh.lib comctl32.lib /SUBSYSTEM:WINDOWS
 if errorlevel 1 exit /b 1

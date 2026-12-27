@@ -3,6 +3,7 @@
 #include "config.h"
 #include "collector.h"
 #include "taskbar_window.h"
+#include "settings_window.h"
 #include <cwchar>
 #include <algorithm>
 
@@ -23,27 +24,17 @@ static constexpr int ID_VAL_GPU_FAN = 112;
 static constexpr int ID_VAL_CPU_POWER = 113;
 static constexpr int ID_VAL_CPU_FAN = 114;
 
-static constexpr int ID_CHK_TASKBAR = 120;
-static constexpr int ID_CHK_DOWN = 121;
-static constexpr int ID_CHK_CPU = 122;
-static constexpr int ID_CHK_MEM = 123;
+// 任务栏显示项的勾选/排序/标题设置已移到独立设置窗口（settings_window）
 static constexpr int ID_CHK_AUTOSTART = 124;
-static constexpr int ID_CHK_DISK = 125;
-static constexpr int ID_CHK_GPU = 126;
-static constexpr int ID_CHK_VRAM = 127;
-static constexpr int ID_CHK_CPUTEMP = 128;
-static constexpr int ID_CHK_GPUTEMP = 129;
-static constexpr int ID_CHK_UP = 131;
-static constexpr int ID_CHK_DISK_WRITE = 132;
-static constexpr int ID_LBL_ODD = 133;
 static constexpr int ID_CBO_INTERVAL = 130;
 static constexpr int ID_BTN_CLOSE = 140;
 static constexpr int ID_BTN_EXIT = 141;
+static constexpr int ID_BTN_SETTINGS = 142;
 static constexpr int ID_MENU_SHOW = 150;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 static constexpr int CLIENT_W = 460;
-static constexpr int CLIENT_H = 736;
+static constexpr int CLIENT_H = 610;   // 任务栏显示项设置移到独立窗口后，面板变矮
 static constexpr int LABEL_X = 16;
 static constexpr int VALUE_X = 140;
 static constexpr int ROW_H = 24;
@@ -213,55 +204,21 @@ void PanelWindow::CreateControls() {
     // 设置区
     int setY = S(netCapY + 18 + GRAPH_H + 10);
 
-    m_chkTaskbar = CreateWindowW(L"BUTTON", L"在任务栏显示读数窗口",
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        S(LABEL_X), setY, S(220), S(22),
-        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CHK_TASKBAR)),
-        m_inst, nullptr);
-    SendMessageW(m_chkTaskbar, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
-
-    // 奇数红色提示标签（主开关右侧），偶数时文本为空
-    m_lblOdd = CreateWindowW(L"STATIC", L"",
-        WS_CHILD | WS_VISIBLE, S(LABEL_X + 230), S(setY + 2), S(220), S(20),
-        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LBL_ODD)),
-        m_inst, nullptr);
-    SendMessageW(m_lblOdd, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
-
-    // 任务栏显示项复选框（3×3，顺序与自动分列顺序一致）
-    auto makeItemChk = [&](const wchar_t* label, int id, int row, int col, HWND* out) {
-        *out = CreateWindowW(L"BUTTON", label,
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-            S(LABEL_X + 20 + col * 100), S(setY + 24 + row * 24), S(96), S(22),
-            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-            m_inst, nullptr);
-        SendMessageW(*out, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
-    };
-    makeItemChk(L"下载速度", ID_CHK_DOWN,   0, 0, &m_chkDown);
-    makeItemChk(L"上传速度", ID_CHK_UP,     0, 1, &m_chkUp);
-    makeItemChk(L"CPU",      ID_CHK_CPU,    0, 2, &m_chkCpu);
-    makeItemChk(L"CPU 温度", ID_CHK_CPUTEMP, 1, 0, &m_chkCpuTemp);
-    makeItemChk(L"内存",     ID_CHK_MEM,    1, 1, &m_chkMem);
-    makeItemChk(L"磁盘读",   ID_CHK_DISK,   1, 2, &m_chkDiskRead);
-    makeItemChk(L"磁盘写",   ID_CHK_DISK_WRITE, 2, 0, &m_chkDiskWrite);
-    makeItemChk(L"GPU",      ID_CHK_GPU,    2, 1, &m_chkGpu);
-    makeItemChk(L"显存",     ID_CHK_VRAM,   2, 2, &m_chkVram);
-    makeItemChk(L"GPU 温度", ID_CHK_GPUTEMP, 3, 0, &m_chkGpuTemp);
-
     m_chkAutostart = CreateWindowW(L"BUTTON", L"开机自动启动",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        S(LABEL_X), S(setY + 124), S(180), S(22),
+        S(LABEL_X), setY, S(180), S(22),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CHK_AUTOSTART)),
         m_inst, nullptr);
     SendMessageW(m_chkAutostart, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 
     HWND intLabel = CreateWindowW(L"STATIC", L"刷新间隔:",
-        WS_CHILD | WS_VISIBLE, S(LABEL_X + 194), S(setY + 126), S(80), S(20),
+        WS_CHILD | WS_VISIBLE, S(LABEL_X + 194), S(setY + 2), S(80), S(20),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(intLabel, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 
     m_cboInterval = CreateWindowW(L"COMBOBOX", L"",
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
-        S(LABEL_X + 272), S(setY + 122), S(100), S(120),
+        S(LABEL_X + 272), S(setY - 2), S(100), S(120),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CBO_INTERVAL)),
         m_inst, nullptr);
     SendMessageW(m_cboInterval, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
@@ -271,7 +228,14 @@ void PanelWindow::CreateControls() {
     SendMessageW(m_cboInterval, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"5 秒"));
 
     // 按钮
-    int btnY = S(setY + 154);
+    int btnY = S(setY + 34);
+    m_btnSettings = CreateWindowW(L"BUTTON", L"任务栏设置",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        S(LABEL_X), btnY, S(110), S(28),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_SETTINGS)),
+        m_inst, nullptr);
+    SendMessageW(m_btnSettings, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
+
     m_btnClose = CreateWindowW(L"BUTTON", L"隐藏到托盘",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
         S(270), btnY, S(84), S(28),
@@ -294,35 +258,13 @@ void PanelWindow::CreateControls() {
 void PanelWindow::ApplyConfigToControls() {
     const AppConfig& cfg = Config::Get();
 
-    SendMessageW(m_chkTaskbar, BM_SETCHECK, cfg.taskbar_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkDown, BM_SETCHECK, cfg.taskbar_net_down ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkUp, BM_SETCHECK, cfg.taskbar_net_up ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkCpu, BM_SETCHECK, cfg.taskbar_cpu ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkMem, BM_SETCHECK, cfg.taskbar_mem ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkDiskRead, BM_SETCHECK, cfg.taskbar_disk_read ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkDiskWrite, BM_SETCHECK, cfg.taskbar_disk_write ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkGpu, BM_SETCHECK, cfg.taskbar_gpu ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkVram, BM_SETCHECK, cfg.taskbar_vram ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkCpuTemp, BM_SETCHECK, cfg.taskbar_cpu_temp ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(m_chkGpuTemp, BM_SETCHECK, cfg.taskbar_gpu_temp ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(m_chkAutostart, BM_SETCHECK, Config::AutostartEnabled() ? BST_CHECKED : BST_UNCHECKED, 0);
-
-    UpdateOddHint();
 
     int sel = 1;
     for (int i = 0; i < 4; ++i) {
         if (kIntervalOptions[i] == cfg.refresh_interval_ms) { sel = i; break; }
     }
     SendMessageW(m_cboInterval, CB_SETCURSEL, sel, 0);
-}
-
-void PanelWindow::UpdateOddHint() {
-    const AppConfig& cfg = Config::Get();
-    int n = 0;
-    for (int i = 0; i < 10; ++i)
-        if (cfg.*Config::kItemOrder[i]) ++n;
-    SetWindowTextW(m_lblOdd,
-        (n % 2) ? L"奇数时末尾一项不显示，请重新选择" : L"");
 }
 
 // ============================================================
@@ -538,33 +480,10 @@ void PanelWindow::DrawGraphs(HDC dc) {
 void PanelWindow::OnCommand(int ctrlId) {
     AppConfig& cfg = Config::Get();
 
-    // 任务栏显示项切换：自由勾选（含奇数），奇数时末位多余项不显示
-    auto toggleItem = [&](HWND chk, bool AppConfig::* field) {
-        bool on = (SendMessageW(chk, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        if (on == cfg.*field) return;
-        cfg.*field = on;
-        Config::Save();
-        OnConfigChanged();
-        UpdateOddHint();
-    };
-
     switch (ctrlId) {
-    case ID_CHK_TASKBAR:
-        cfg.taskbar_enabled = (SendMessageW(m_chkTaskbar, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        Config::Save();
-        OnConfigChanged();
+    case ID_BTN_SETTINGS:
+        g_settings.Show(true);
         break;
-
-    case ID_CHK_DOWN:    toggleItem(m_chkDown, &AppConfig::taskbar_net_down); break;
-    case ID_CHK_UP:      toggleItem(m_chkUp, &AppConfig::taskbar_net_up); break;
-    case ID_CHK_CPU:     toggleItem(m_chkCpu, &AppConfig::taskbar_cpu); break;
-    case ID_CHK_CPUTEMP: toggleItem(m_chkCpuTemp, &AppConfig::taskbar_cpu_temp); break;
-    case ID_CHK_MEM:     toggleItem(m_chkMem, &AppConfig::taskbar_mem); break;
-    case ID_CHK_DISK:    toggleItem(m_chkDiskRead, &AppConfig::taskbar_disk_read); break;
-    case ID_CHK_DISK_WRITE: toggleItem(m_chkDiskWrite, &AppConfig::taskbar_disk_write); break;
-    case ID_CHK_GPU:     toggleItem(m_chkGpu, &AppConfig::taskbar_gpu); break;
-    case ID_CHK_VRAM:    toggleItem(m_chkVram, &AppConfig::taskbar_vram); break;
-    case ID_CHK_GPUTEMP: toggleItem(m_chkGpuTemp, &AppConfig::taskbar_gpu_temp); break;
 
     case ID_CHK_AUTOSTART: {
         bool on = (SendMessageW(m_chkAutostart, BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -695,7 +614,6 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         case ID_VAL_GPU_FAN: SetTextColor(dc, RGB(60, 60, 60)); break;      // 灰
         case ID_VAL_CPU_POWER: SetTextColor(dc, RGB(200, 120, 0)); break;   // 橙（与 CPU 一致）
         case ID_VAL_CPU_FAN: SetTextColor(dc, RGB(60, 60, 60)); break;      // 灰
-        case ID_LBL_ODD: SetTextColor(dc, RGB(210, 30, 30)); break;      // 奇数提示红字
         default: SetTextColor(dc, RGB(0, 0, 0)); break;
         }
         return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));

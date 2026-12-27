@@ -2,6 +2,7 @@
 #include "common.h"
 #include <windows.h>
 #include <string>
+#include <vector>
 
 static AppConfig g_config;
 
@@ -23,22 +24,50 @@ static bool ReadBool(LPCWSTR section, LPCWSTR key, bool def) {
     return ReadInt(section, key, def ? 1 : 0) != 0;
 }
 
+static std::wstring ReadString(LPCWSTR section, LPCWSTR key, LPCWSTR def) {
+    wchar_t buf[1024] = {};
+    GetPrivateProfileStringW(section, key, def, buf, 1024, Config::ConfigPath().c_str());
+    return buf;
+}
+
+// 解析逗号分隔的项目 ID 列表为规范项索引
+static std::vector<int> ParseIdList(const std::wstring& s) {
+    std::vector<int> out;
+    size_t pos = 0;
+    while (pos <= s.size()) {
+        size_t comma = s.find(L',', pos);
+        std::wstring token = (comma == std::wstring::npos)
+            ? s.substr(pos) : s.substr(pos, comma - pos);
+        // 去除首尾空白
+        size_t a = 0, b = token.size();
+        while (a < b && (token[a] == L' ' || token[a] == L'\t')) ++a;
+        while (b > a && (token[b - 1] == L' ' || token[b - 1] == L'\t')) --b;
+        token = token.substr(a, b - a);
+        if (!token.empty()) {
+            int idx = FindTaskItemById(token);
+            if (idx >= 0) out.push_back(idx);
+        }
+        if (comma == std::wstring::npos) break;
+        pos = comma + 1;
+    }
+    return out;
+}
+
+// 默认勾选：下载/上传/CPU/内存
+static void SetDefaultSelection(std::vector<uint8_t>& sel) {
+    sel.assign(ITEM_COUNT, 0);
+    sel[ITEM_DOWN] = 1;
+    sel[ITEM_UP] = 1;
+    sel[ITEM_CPU] = 1;
+    sel[ITEM_MEM] = 1;
+}
+
 void Config::Load() {
     g_config.refresh_interval_ms = ReadInt(L"general", L"refresh_interval_ms", 1000);
     if (g_config.refresh_interval_ms < 200) g_config.refresh_interval_ms = 200;
     if (g_config.refresh_interval_ms > 10000) g_config.refresh_interval_ms = 10000;
 
     g_config.taskbar_enabled = ReadBool(L"taskbar", L"enabled", true);
-    g_config.taskbar_net_down = ReadBool(L"taskbar", L"item_down", true);
-    g_config.taskbar_net_up = ReadBool(L"taskbar", L"item_up", true);
-    g_config.taskbar_cpu = ReadBool(L"taskbar", L"item_cpu", true);
-    g_config.taskbar_mem = ReadBool(L"taskbar", L"item_mem", true);
-    g_config.taskbar_disk_read = ReadBool(L"taskbar", L"item_disk_read", false);
-    g_config.taskbar_disk_write = ReadBool(L"taskbar", L"item_disk_write", false);
-    g_config.taskbar_gpu = ReadBool(L"taskbar", L"item_gpu", false);
-    g_config.taskbar_vram = ReadBool(L"taskbar", L"item_vram", false);
-    g_config.taskbar_cpu_temp = ReadBool(L"taskbar", L"item_cpu_temp", false);
-    g_config.taskbar_gpu_temp = ReadBool(L"taskbar", L"item_gpu_temp", false);
     g_config.taskbar_font_size = ReadInt(L"taskbar", L"font_size", 15);
     if (g_config.taskbar_font_size < 10) g_config.taskbar_font_size = 10;
     if (g_config.taskbar_font_size > 28) g_config.taskbar_font_size = 28;
@@ -46,6 +75,84 @@ void Config::Load() {
     g_config.autostart = ReadBool(L"general", L"autostart", false);
     g_config.cpu_temp_sidecar = ReadBool(L"general", L"cpu_temp_sidecar", true);
     g_config.show_panel_on_start = ReadBool(L"general", L"show_panel_on_start", true);
+
+    // ---- 任务栏显示项：顺序 + 勾选 ----
+    std::wstring orderStr = ReadString(L"taskbar", L"order", L"");
+    std::vector<int> order;
+    std::vector<uint8_t> sel;
+
+    if (!orderStr.empty()) {
+        // 新格式
+        order = ParseIdList(orderStr);
+        std::wstring shownStr = ReadString(L"taskbar", L"shown", L"");
+        SetDefaultSelection(sel);
+        if (!shownStr.empty()) {
+            sel.assign(ITEM_COUNT, 0);
+            for (int idx : ParseIdList(shownStr)) sel[idx] = 1;
+        }
+    } else {
+        // 旧格式迁移：item_* 布尔勾选
+        struct LegacyKey { const wchar_t* id; const wchar_t* key; bool def; };
+        static const LegacyKey kLegacy[] = {
+            { L"down",      L"item_down",      true },
+            { L"up",        L"item_up",        true },
+            { L"cpu",       L"item_cpu",       true },
+            { L"cputemp",   L"item_cpu_temp",  false },
+            { L"mem",       L"item_mem",       true },
+            { L"diskread",  L"item_disk_read", false },
+            { L"diskwrite", L"item_disk_write", false },
+            { L"gpu",       L"item_gpu",       false },
+            { L"vram",      L"item_vram",      false },
+            { L"gputemp",   L"item_gpu_temp",  false },
+        };
+        sel.assign(ITEM_COUNT, 0);
+        for (const auto& lk : kLegacy) {
+            int idx = FindTaskItemById(lk.id);
+            if (idx >= 0 && ReadBool(L"taskbar", lk.key, lk.def)) sel[idx] = 1;
+        }
+        // 已勾选项排前面（保持旧版展示顺序），未勾选项随后补上
+        for (const auto& lk : kLegacy) {
+            int idx = FindTaskItemById(lk.id);
+            if (idx >= 0 && sel[idx]) order.push_back(idx);
+        }
+    }
+
+    // 规范化顺序：去重、过滤非法项，缺失项按规范顺序补齐（保证全部项目都可排序）
+    g_config.itemOrder.clear();
+    std::vector<bool> seen(ITEM_COUNT, false);
+    for (int idx : order) {
+        if (idx >= 0 && idx < ITEM_COUNT && !seen[idx]) {
+            seen[idx] = true;
+            g_config.itemOrder.push_back(idx);
+        }
+    }
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        if (!seen[i]) g_config.itemOrder.push_back(i);
+    }
+    if (sel.size() != ITEM_COUNT) SetDefaultSelection(sel);
+    g_config.itemSelected = sel;
+
+    // ---- 自定义标题 ----
+    g_config.itemLabels.assign(ITEM_COUNT, L"");
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        g_config.itemLabels[i] = ReadString(L"labels", kTaskItems[i].id, L"");
+    }
+
+    // ---- 悬浮详情模板 ----
+    int n = ReadInt(L"detail", L"lines", -1);
+    if (n < 0) {
+        g_config.detailLines = DefaultDetailTemplate();
+    } else {
+        if (n > 32) n = 32;
+        g_config.detailLines.clear();
+        for (int i = 1; i <= n; ++i) {
+            std::wstring key = L"line_" + std::to_wstring(i);
+            g_config.detailLines.push_back(ReadString(L"detail", key.c_str(), L""));
+        }
+    }
+
+    // 旧格式或首次启动：立即回写新格式（完成迁移）
+    if (orderStr.empty()) Save();
 }
 
 void Config::Save() {
@@ -62,41 +169,57 @@ void Config::Save() {
 
     WritePrivateProfileStringW(L"taskbar", L"enabled",
         g_config.taskbar_enabled ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_down",
-        g_config.taskbar_net_down ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_up",
-        g_config.taskbar_net_up ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_cpu",
-        g_config.taskbar_cpu ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_mem",
-        g_config.taskbar_mem ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_disk_read",
-        g_config.taskbar_disk_read ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_disk_write",
-        g_config.taskbar_disk_write ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_gpu",
-        g_config.taskbar_gpu ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_vram",
-        g_config.taskbar_vram ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_cpu_temp",
-        g_config.taskbar_cpu_temp ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"taskbar", L"item_gpu_temp",
-        g_config.taskbar_gpu_temp ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"taskbar", L"font_size",
         std::to_wstring(g_config.taskbar_font_size).c_str(), path.c_str());
+
+    // 顺序与勾选：逗号分隔的项目 ID 列表
+    std::wstring orderStr, shownStr;
+    for (int idx : g_config.itemOrder) {
+        if (idx < 0 || idx >= ITEM_COUNT) continue;
+        if (!orderStr.empty()) orderStr += L",";
+        orderStr += kTaskItems[idx].id;
+        if (g_config.itemSelected[idx]) {
+            if (!shownStr.empty()) shownStr += L",";
+            shownStr += kTaskItems[idx].id;
+        }
+    }
+    WritePrivateProfileStringW(L"taskbar", L"order", orderStr.c_str(), path.c_str());
+    WritePrivateProfileStringW(L"taskbar", L"shown", shownStr.c_str(), path.c_str());
+
+    // 自定义标题
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        WritePrivateProfileStringW(L"labels", kTaskItems[i].id,
+            g_config.itemLabels[i].c_str(), path.c_str());
+    }
+
+    // 悬浮详情模板
+    int n = static_cast<int>(g_config.detailLines.size());
+    if (n > 32) n = 32;
+    WritePrivateProfileStringW(L"detail", L"lines", std::to_wstring(n).c_str(), path.c_str());
+    for (int i = 0; i < n; ++i) {
+        std::wstring key = L"line_" + std::to_wstring(i + 1);
+        WritePrivateProfileStringW(L"detail", key.c_str(),
+            g_config.detailLines[i].c_str(), path.c_str());
+    }
+
+    // 清除旧版本的 item_* 勾选键（已迁移到 order/shown）
+    static const wchar_t* const kLegacyKeys[] = {
+        L"item_down", L"item_up", L"item_cpu", L"item_mem",
+        L"item_disk_read", L"item_disk_write", L"item_gpu",
+        L"item_vram", L"item_cpu_temp", L"item_gpu_temp",
+    };
+    for (const wchar_t* k : kLegacyKeys) {
+        WritePrivateProfileStringW(L"taskbar", k, nullptr, path.c_str());
+    }
 }
 
-// ---- 任务栏显示项顺序与偶数约束 ----
-
-bool AppConfig::* const Config::kItemOrder[10] = {
-    &AppConfig::taskbar_net_down, &AppConfig::taskbar_net_up,
-    &AppConfig::taskbar_cpu,      &AppConfig::taskbar_cpu_temp,
-    &AppConfig::taskbar_mem,      &AppConfig::taskbar_disk_read,
-    &AppConfig::taskbar_disk_write,
-    &AppConfig::taskbar_gpu,      &AppConfig::taskbar_vram,
-    &AppConfig::taskbar_gpu_temp,
-};
-
+void Config::ResetTaskbarItems() {
+    g_config.itemOrder.clear();
+    for (int i = 0; i < ITEM_COUNT; ++i) g_config.itemOrder.push_back(i);
+    SetDefaultSelection(g_config.itemSelected);
+    g_config.itemLabels.assign(ITEM_COUNT, L"");
+    g_config.detailLines = DefaultDetailTemplate();
+}
 
 // ---- 开机自启（注册表）----
 

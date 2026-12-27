@@ -12,6 +12,7 @@
 #include "collector.h"
 #include "panel_window.h"
 #include "taskbar_window.h"
+#include "settings_window.h"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <string>
@@ -26,6 +27,7 @@
 // ---- 定时器 ID ----
 #define IDT_COLLECT    1    // 采样触发
 #define IDT_REPOSITION 2    // 任务栏几何检测
+#define IDT_HOVER      3    // 鼠标悬停检测（任务栏详情窗口）
 
 static NOTIFYICONDATAW g_tray = {};
 static bool g_trayAdded = false;
@@ -202,6 +204,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
     g_main_hwnd = g_panel.Hwnd();
 
+    // 任务栏显示设置窗口（默认隐藏，从面板按钮打开）
+    g_settings.Create(hInst);
+
     // 任务栏读数窗口
     if (Config::Get().taskbar_enabled) {
         g_taskbar.Create(hInst);
@@ -213,6 +218,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // 定时器：采样触发 + 任务栏几何检测
     SetTimer(g_main_hwnd, IDT_COLLECT, Config::Get().refresh_interval_ms, nullptr);
     SetTimer(g_main_hwnd, IDT_REPOSITION, 2000, nullptr);
+    SetTimer(g_main_hwnd, IDT_HOVER, 100, nullptr);
 
     // 启动采集线程并立即采一次
     g_collector.Start();
@@ -235,6 +241,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         } else if (msg.wParam == IDT_REPOSITION) {
             g_taskbar.RepositionIfNeeded();
             EnsureSidecarRunning();
+        } else if (msg.wParam == IDT_HOVER) {
+            g_taskbar.UpdateHover();
         }
             continue;   // 定时消息已处理，无需 TranslateMessage
         }
@@ -251,6 +259,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     StopCpuTempSidecar();
     RemoveTrayIcon();
     g_taskbar.Destroy();
+    g_settings.Destroy();
     g_collector.Stop();
     Config::Save();
     DeleteCriticalSection(&g_data_cs);

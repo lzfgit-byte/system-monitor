@@ -1,0 +1,453 @@
+#include "settings_window.h"
+#include "config.h"
+#include "collector.h"
+#include "taskbar_window.h"
+#include <cwchar>
+#include <algorithm>
+
+SettingsWindow g_settings;
+
+// ---- 控件 ID ----
+static constexpr int ID_ENABLE = 200;
+static constexpr int ID_FONT = 201;
+static constexpr int ID_CHK_BASE = 210;    // 勾选框：ID_CHK_BASE + 行号
+static constexpr int ID_EDIT_BASE = 230;   // 标题编辑框：ID_EDIT_BASE + 行号
+static constexpr int ID_UP_BASE = 250;     // 上移按钮：ID_UP_BASE + 行号
+static constexpr int ID_DOWN_BASE = 270;   // 下移按钮：ID_DOWN_BASE + 行号
+static constexpr int ID_HINT1 = 300;
+static constexpr int ID_HINT2 = 301;
+static constexpr int ID_DETAIL = 302;
+static constexpr int ID_RESTORE = 310;
+static constexpr int ID_CLOSE = 311;
+
+// ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
+static constexpr int CLIENT_W = 460;
+static constexpr int CLIENT_H = 708;
+static constexpr int X = 16;
+static constexpr int ROW_H = 26;
+static constexpr int FIRST_ROW_Y = 64;
+static constexpr int DETAIL_CAP_Y = 482;
+static constexpr int DETAIL_EDIT_Y = 542;
+static constexpr int BTN_Y = 664;
+
+#define S(v) MulDiv((v), m_scalePct, 100)
+
+// ============================================================
+// 创建 / 销毁
+// ============================================================
+
+bool SettingsWindow::Create(HINSTANCE hInst) {
+    m_inst = hInst;
+
+    HDC dc0 = GetDC(nullptr);
+    int dpi = dc0 ? GetDeviceCaps(dc0, LOGPIXELSY) : 96;
+    if (dc0) ReleaseDC(nullptr, dc0);
+    m_scalePct = static_cast<int>(static_cast<double>(dpi) / 96.0 * 100.0);
+
+    static bool classRegistered = false;
+    if (!classRegistered) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = WndProcThunk;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        wc.lpszClassName = L"MonitorSettingsWindow";
+        RegisterClassW(&wc);
+        classRegistered = true;
+    }
+
+    RECT rc{ 0, 0, S(CLIENT_W), S(CLIENT_H) };
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    AdjustWindowRectEx(&rc, style, FALSE, 0);
+
+    m_hwnd = CreateWindowExW(
+        0, L"MonitorSettingsWindow", L"任务栏显示设置",
+        style,
+        CW_USEDEFAULT, CW_USEDEFAULT,
+        rc.right - rc.left, rc.bottom - rc.top,
+        nullptr, nullptr, hInst, this);
+
+    if (!m_hwnd) return false;
+
+    // Win11 下带标题栏窗口有时创建时不计算非客户区，强制重算框架
+    SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+    CreateFonts();
+    CreateControls();
+    RefreshFromConfig();
+    return true;
+}
+
+void SettingsWindow::Destroy() {
+    if (m_font) { DeleteObject(m_font); m_font = nullptr; }
+    if (m_fontSmall) { DeleteObject(m_fontSmall); m_fontSmall = nullptr; }
+    if (m_hwnd) {
+        DestroyWindow(m_hwnd);
+        m_hwnd = nullptr;
+    }
+}
+
+void SettingsWindow::Show(bool show) {
+    if (!m_hwnd) return;
+    ShowWindow(m_hwnd, show ? SW_SHOWNORMAL : SW_HIDE);
+    if (show) {
+        SetForegroundWindow(m_hwnd);
+        SetActiveWindow(m_hwnd);
+    }
+}
+
+// ============================================================
+// 字体
+// ============================================================
+
+void SettingsWindow::CreateFonts() {
+    int dpi = MulDiv(96, m_scalePct, 100);
+
+    m_font = CreateFontW(
+        -MulDiv(9, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+
+    m_fontSmall = CreateFontW(
+        -MulDiv(8, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+}
+
+// ============================================================
+// 控件创建
+// ============================================================
+
+void SettingsWindow::CreateControls() {
+    // 显示开关 + 字号
+    m_chkEnable = CreateWindowW(L"BUTTON", L"在任务栏显示读数窗口",
+        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+        S(X), S(14), S(220), S(22),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_ENABLE)),
+        m_inst, nullptr);
+    SendMessageW(m_chkEnable, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    HWND fontLbl = CreateWindowW(L"STATIC", L"字号:",
+        WS_CHILD | WS_VISIBLE, S(252), S(16), S(44), S(20),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(fontLbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_editFont = CreateWindowW(L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL,
+        S(300), S(12), S(52), S(24),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_FONT)),
+        m_inst, nullptr);
+    SendMessageW(m_editFont, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    // 列标题
+    struct Caption { const wchar_t* text; int x; int w; };
+    static const Caption kCaptions[] = {
+        { L"项目", 42, 92 },
+        { L"任务栏标题（留空 = 默认）", 138, 204 },
+        { L"排序", 348, 60 },
+    };
+    for (const auto& c : kCaptions) {
+        HWND h = CreateWindowW(L"STATIC", c.text,
+            WS_CHILD | WS_VISIBLE, S(c.x), S(44), S(c.w), S(16),
+            m_hwnd, nullptr, m_inst, nullptr);
+        SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
+    }
+
+    // 项目行：勾选 + 名称 + 标题编辑框 + 上/下移
+    for (int r = 0; r < ITEM_COUNT; ++r) {
+        int y = FIRST_ROW_Y + r * ROW_H;
+        Row& row = m_rows[r];
+
+        row.chk = CreateWindowW(L"BUTTON", L"",
+            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+            S(X), S(y + 2), S(20), S(20),
+            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CHK_BASE + r)),
+            m_inst, nullptr);
+
+        row.name = CreateWindowW(L"STATIC", L"",
+            WS_CHILD | WS_VISIBLE, S(42), S(y), S(92), S(24),
+            m_hwnd, nullptr, m_inst, nullptr);
+        SendMessageW(row.name, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+        row.edit = CreateWindowW(L"EDIT", L"",
+            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+            S(138), S(y + 1), S(204), S(22),
+            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_EDIT_BASE + r)),
+            m_inst, nullptr);
+        SendMessageW(row.edit, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+        row.up = CreateWindowW(L"BUTTON", L"↑",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            S(348), S(y + 1), S(28), S(22),
+            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_UP_BASE + r)),
+            m_inst, nullptr);
+        SendMessageW(row.up, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+        row.down = CreateWindowW(L"BUTTON", L"↓",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            S(380), S(y + 1), S(28), S(22),
+            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_DOWN_BASE + r)),
+            m_inst, nullptr);
+        SendMessageW(row.down, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+    }
+
+    // 奇数红色提示
+    m_lblOdd = CreateWindowW(L"STATIC", L"",
+        WS_CHILD | WS_VISIBLE, S(X), S(FIRST_ROW_Y + ITEM_COUNT * ROW_H + 6), S(430), S(20),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(m_lblOdd, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    // 悬浮详情模板说明
+    HWND cap = CreateWindowW(L"STATIC", L"悬浮详细内容（鼠标悬停在任务栏读数上时显示，每行一条）:",
+        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y), S(430), S(18),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(cap, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_lblHint1 = CreateWindowW(L"STATIC",
+        L"占位符: $cpu $cputemp $cpupower $cpufan $mem $memused $memtotal $down $up",
+        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y + 20), S(430), S(16),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(m_lblHint1, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
+
+    m_lblHint2 = CreateWindowW(L"STATIC",
+        L"$diskusage $diskread $diskwrite $gpu $gpupower $gpufan $vram $gputemp",
+        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y + 38), S(430), S(16),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(m_lblHint2, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
+
+    m_editDetail = CreateWindowW(L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | ES_AUTOHSCROLL,
+        S(X), S(DETAIL_EDIT_Y), S(428), S(108),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_DETAIL)),
+        m_inst, nullptr);
+    SendMessageW(m_editDetail, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    // 按钮
+    HWND restore = CreateWindowW(L"BUTTON", L"恢复默认",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        S(X), S(BTN_Y), S(100), S(28),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_RESTORE)),
+        m_inst, nullptr);
+    SendMessageW(restore, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    HWND close = CreateWindowW(L"BUTTON", L"关闭",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        S(360), S(BTN_Y), S(84), S(28),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CLOSE)),
+        m_inst, nullptr);
+    SendMessageW(close, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+}
+
+// ============================================================
+// 配置同步
+// ============================================================
+
+void SettingsWindow::SyncRow(int row) {
+    const AppConfig& cfg = Config::Get();
+    if (row < 0 || row >= static_cast<int>(cfg.itemOrder.size())) return;
+    int item = cfg.itemOrder[row];
+    Row& r = m_rows[row];
+
+    SendMessageW(r.chk, BM_SETCHECK, cfg.itemSelected[item] ? BST_CHECKED : BST_UNCHECKED, 0);
+    SetWindowTextW(r.name, kTaskItems[item].name);
+    SetWindowTextW(r.edit, cfg.itemLabels[item].c_str());
+    EnableWindow(r.up, row > 0);
+    EnableWindow(r.down, row + 1 < static_cast<int>(cfg.itemOrder.size()));
+}
+
+void SettingsWindow::RefreshFromConfig() {
+    const AppConfig& cfg = Config::Get();
+    m_syncing = true;
+
+    SendMessageW(m_chkEnable, BM_SETCHECK, cfg.taskbar_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+
+    wchar_t buf[16];
+    swprintf(buf, 16, L"%d", cfg.taskbar_font_size);
+    SetWindowTextW(m_editFont, buf);
+
+    for (int r = 0; r < ITEM_COUNT; ++r) SyncRow(r);
+
+    std::wstring detail;
+    for (size_t i = 0; i < cfg.detailLines.size(); ++i) {
+        if (i) detail += L"\r\n";
+        detail += cfg.detailLines[i];
+    }
+    SetWindowTextW(m_editDetail, detail.c_str());
+
+    m_syncing = false;
+    UpdateOddHint();
+}
+
+void SettingsWindow::UpdateOddHint() {
+    const AppConfig& cfg = Config::Get();
+    int n = 0;
+    for (uint8_t s : cfg.itemSelected) {
+        if (s) ++n;
+    }
+    SetWindowTextW(m_lblOdd,
+        (n % 2) ? L"已勾选奇数项：末尾一项不会显示在任务栏上" : L"");
+}
+
+// ============================================================
+// 命令处理
+// ============================================================
+
+void SettingsWindow::MoveItem(int row, int delta) {
+    AppConfig& cfg = Config::Get();
+    int target = row + delta;
+    if (target < 0 || target >= static_cast<int>(cfg.itemOrder.size())) return;
+    std::swap(cfg.itemOrder[row], cfg.itemOrder[target]);
+    Config::Save();
+    RefreshFromConfig();
+    if (cfg.taskbar_enabled) g_taskbar.Refresh();
+}
+
+void SettingsWindow::OnCommand(int ctrlId, int notify) {
+    AppConfig& cfg = Config::Get();
+
+    if (ctrlId == ID_ENABLE) {
+        cfg.taskbar_enabled = (SendMessageW(m_chkEnable, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        Config::Save();
+        OnConfigChanged();
+        return;
+    }
+
+    if (ctrlId == ID_FONT && notify == EN_CHANGE && !m_syncing) {
+        wchar_t buf[16] = {};
+        GetWindowTextW(m_editFont, buf, 16);
+        int v = _wtoi(buf);
+        if (v >= 10 && v <= 28) {
+            cfg.taskbar_font_size = v;
+            Config::Save();
+            g_taskbar.RecreateFont();
+        }
+        return;
+    }
+
+    // 项目勾选
+    if (ctrlId >= ID_CHK_BASE && ctrlId < ID_CHK_BASE + ITEM_COUNT) {
+        int row = ctrlId - ID_CHK_BASE;
+        if (row < static_cast<int>(cfg.itemOrder.size())) {
+            int item = cfg.itemOrder[row];
+            cfg.itemSelected[item] =
+                (SendMessageW(m_rows[row].chk, BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
+            Config::Save();
+            UpdateOddHint();
+            if (cfg.taskbar_enabled) g_taskbar.Refresh();
+        }
+        return;
+    }
+
+    // 自定义标题
+    if (ctrlId >= ID_EDIT_BASE && ctrlId < ID_EDIT_BASE + ITEM_COUNT &&
+        notify == EN_CHANGE && !m_syncing) {
+        int row = ctrlId - ID_EDIT_BASE;
+        if (row < static_cast<int>(cfg.itemOrder.size())) {
+            int item = cfg.itemOrder[row];
+            wchar_t buf[128] = {};
+            GetWindowTextW(m_rows[row].edit, buf, 128);
+            cfg.itemLabels[item] = buf;
+            Config::Save();
+            if (cfg.taskbar_enabled) g_taskbar.Refresh();
+        }
+        return;
+    }
+
+    // 排序
+    if (ctrlId >= ID_UP_BASE && ctrlId < ID_UP_BASE + ITEM_COUNT) {
+        MoveItem(ctrlId - ID_UP_BASE, -1);
+        return;
+    }
+    if (ctrlId >= ID_DOWN_BASE && ctrlId < ID_DOWN_BASE + ITEM_COUNT) {
+        MoveItem(ctrlId - ID_DOWN_BASE, +1);
+        return;
+    }
+
+    // 悬浮详情模板
+    if (ctrlId == ID_DETAIL && notify == EN_CHANGE && !m_syncing) {
+        int len = GetWindowTextLengthW(m_editDetail);
+        std::wstring text(static_cast<size_t>(len) + 1, L'\0');
+        GetWindowTextW(m_editDetail, &text[0], len + 1);
+
+        // 统一行尾后按行拆分
+        std::wstring norm;
+        norm.reserve(text.size());
+        for (wchar_t c : text) {
+            if (c != L'\r') norm.push_back(c);
+        }
+        cfg.detailLines.clear();
+        size_t start = 0;
+        while (true) {
+            size_t pos = norm.find(L'\n', start);
+            if (pos == std::wstring::npos) {
+                cfg.detailLines.push_back(norm.substr(start));
+                break;
+            }
+            cfg.detailLines.push_back(norm.substr(start, pos - start));
+            start = pos + 1;
+        }
+        if (cfg.detailLines.size() > 32) cfg.detailLines.resize(32);
+        Config::Save();
+        if (g_hover.IsVisible()) g_hover.RefreshContent(g_taskbar.Hwnd());
+        return;
+    }
+
+    if (ctrlId == ID_RESTORE) {
+        Config::ResetTaskbarItems();
+        Config::Save();
+        RefreshFromConfig();
+        OnConfigChanged();
+        return;
+    }
+
+    if (ctrlId == ID_CLOSE) {
+        ShowWindow(m_hwnd, SW_HIDE);
+        return;
+    }
+}
+
+// ============================================================
+// 窗口过程
+// ============================================================
+
+LRESULT CALLBACK SettingsWindow::WndProcThunk(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    auto* self = reinterpret_cast<SettingsWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self) return self->WndProc(msg, wp, lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT SettingsWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_CREATE:
+        return 1;
+
+    case WM_COMMAND:
+        OnCommand(LOWORD(wp), HIWORD(wp));
+        return 0;
+
+    case WM_CLOSE:
+        ShowWindow(m_hwnd, SW_HIDE);
+        return 0;
+
+    case WM_CTLCOLORSTATIC: {
+        HDC dc = reinterpret_cast<HDC>(wp);
+        HWND ctrl = reinterpret_cast<HWND>(lp);
+        if (ctrl == m_lblOdd) {
+            SetTextColor(dc, RGB(210, 30, 30));   // 奇数提示红字
+        } else if (ctrl == m_lblHint1 || ctrl == m_lblHint2) {
+            SetTextColor(dc, RGB(120, 120, 120)); // 占位符说明灰字
+        } else {
+            SetTextColor(dc, RGB(0, 0, 0));
+        }
+        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+    }
+    }
+
+    return DefWindowProcW(m_hwnd, msg, wp, lp);
+}

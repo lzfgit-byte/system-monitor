@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // ---- 自定义窗口消息 ----
 #define WM_DATA_UPDATED (WM_APP + 1)   // 监控数据已更新（采集线程发出）
@@ -52,6 +53,41 @@ struct MonitorData {
     int gpu_fan_rpm = -1;
     int cpu_fan_rpm = -1;
 };
+
+// ---- 任务栏显示项与模板占位符 ----
+// 全部监控指标的规范顺序（相关项相邻，作为默认顺序）。
+// 任务栏可勾选项与面板监控数据一一对应：监控多少项，任务栏就能选多少项。
+enum TaskItemId {
+    ITEM_DOWN = 0,       // 下载速度
+    ITEM_UP,             // 上传速度
+    ITEM_CPU,            // CPU 使用率
+    ITEM_CPU_POWER,      // CPU 功率
+    ITEM_CPU_FAN,        // CPU 风扇转速
+    ITEM_CPU_TEMP,       // CPU 温度
+    ITEM_MEM,            // 内存使用率
+    ITEM_DISK_USAGE,     // 磁盘占用
+    ITEM_DISK_READ,      // 磁盘读取速度
+    ITEM_DISK_WRITE,     // 磁盘写入速度
+    ITEM_GPU,            // GPU 使用率
+    ITEM_GPU_POWER,      // GPU 功率
+    ITEM_GPU_FAN,        // GPU 风扇转速
+    ITEM_VRAM,           // GPU 显存
+    ITEM_GPU_TEMP,       // GPU 温度
+    ITEM_COUNT
+};
+
+struct TaskItemInfo {
+    const wchar_t* id;            // 占位符名（模板中写作 $id）
+    const wchar_t* name;          // 设置界面中的名称
+    const wchar_t* defaultLabel;  // 任务栏默认标题
+};
+
+extern const TaskItemInfo kTaskItems[ITEM_COUNT];
+
+int FindTaskItemById(const std::wstring& id);                // 大小写不敏感，未找到返回 -1
+std::wstring TaskItemValue(int item, const MonitorData& d);  // 带单位的值，不可用时 "--"
+std::wstring ExpandTemplate(const std::wstring& tpl, const MonitorData& d);  // 展开 $占位符
+const std::vector<std::wstring>& DefaultDetailTemplate();    // 悬浮详情默认模板
 
 // ---- 历史样本（面板曲线用，环形缓冲）----
 struct HistoryGraph {

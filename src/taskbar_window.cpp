@@ -6,6 +6,7 @@
 #include <cwchar>
 
 TaskbarWindow g_taskbar;
+HoverWindow g_hover;
 
 // 色键抠像用的背景色（不用纯黑，避免 Win11 深色模式下的已知问题）
 static constexpr COLORREF kTransparentColor = RGB(1, 1, 1);
@@ -85,10 +86,12 @@ bool TaskbarWindow::Create(HINSTANCE hInst) {
 
     CreateFontIfNeed();
     RepositionIfNeeded();
+    g_hover.Create(hInst);
     return true;
 }
 
 void TaskbarWindow::Destroy() {
+    g_hover.Destroy();
     if (g_reorderHook) {
         UnhookWinEvent(g_reorderHook);
         g_reorderHook = nullptr;
@@ -110,6 +113,7 @@ void TaskbarWindow::Destroy() {
 
 void TaskbarWindow::Show(bool show) {
     if (m_hwnd) ShowWindow(m_hwnd, show ? SW_SHOW : SW_HIDE);
+    if (!show) g_hover.Hide();
 }
 
 void TaskbarWindow::CreateFontIfNeed() {
@@ -138,43 +142,21 @@ void TaskbarWindow::CreateFontIfNeed() {
 // 布局：组装文本段、测量宽度、计算位置
 // ============================================================
 
-// 按固定顺序收集启用项，每 2 个自动分一列（第一行/第二行）：
-// 下载与上传同列、CPU 与 CPU 温度同列等相关项自然成列；
+// 按用户自定义顺序收集勾选项，每 2 个自动分一列（第一行/第二行）；
+// 标题使用用户自定义文本（留空则用默认标题）；
 // 列宽跨行取最大值，数值宽度变化时列位置保持垂直对齐。
-static std::wstring ItemText(const bool AppConfig::* field, const MonitorData& d) {
-    if (field == &AppConfig::taskbar_net_down) return L"↓: " + FormatSpeed(d.net_down_bps);
-    if (field == &AppConfig::taskbar_net_up)   return L"↑: " + FormatSpeed(d.net_up_bps);
-    if (field == &AppConfig::taskbar_cpu)      return L"CPU: " + std::to_wstring(d.cpu_usage) + L" %";
-    if (field == &AppConfig::taskbar_cpu_temp) return L"CPU温: " + FormatTemp(d.cpu_temp);
-    if (field == &AppConfig::taskbar_mem)      return L"内存: " + std::to_wstring(d.mem_usage) + L" %";
-    if (field == &AppConfig::taskbar_disk_read)  return L"读: " + FormatSpeed(d.disk_read_bps);
-    if (field == &AppConfig::taskbar_disk_write) return L"写: " + FormatSpeed(d.disk_write_bps);
-    if (field == &AppConfig::taskbar_gpu)
-        return d.gpu_available ? (L"GPU: " + std::to_wstring(d.gpu_usage) + L" %")
-                               : std::wstring(L"GPU: --");
-    if (field == &AppConfig::taskbar_vram) {
-        if (d.gpu_vram_total_mb > 0) {
-            wchar_t vb[64];
-            swprintf(vb, 64, L"%.1f/%.1fG",
-                d.gpu_vram_used_mb / 1024.0, d.gpu_vram_total_mb / 1024.0);
-            return std::wstring(L"显存: ") + vb;
-        }
-        return L"显存: --";
-    }
-    return L"GPU温: " + FormatTemp(d.gpu_temp);
-}
-
 void TaskbarWindow::BuildGrid() {
     MonitorData d = g_collector.Snapshot();
     const AppConfig& cfg = Config::Get();
 
     m_grid.clear();
 
-    // 固定顺序收集启用项，每 2 个成一列
     std::vector<std::wstring> cells;
-    for (int i = 0; i < 10; ++i) {
-        const bool AppConfig::* f = Config::kItemOrder[i];
-        if (cfg.*f) cells.push_back(ItemText(f, d));
+    for (int idx : cfg.itemOrder) {
+        if (idx < 0 || idx >= ITEM_COUNT || !cfg.itemSelected[idx]) continue;
+        const std::wstring& label = cfg.itemLabels[idx].empty()
+            ? kTaskItems[idx].defaultLabel : cfg.itemLabels[idx];
+        cells.push_back(label + L": " + TaskItemValue(idx, d));
     }
     if (cells.empty()) cells.push_back(L" ");
     // 奇数个时末位多余一项不显示（只渲染配成对的偶数前缀）
@@ -307,12 +289,36 @@ void TaskbarWindow::RepositionIfNeeded() {
     ReassertTopmost();
     RebuildLayout();
     InvalidateRect(m_hwnd, nullptr, TRUE);
+    if (g_hover.IsVisible()) g_hover.RefreshContent(m_hwnd);
 }
 
 void TaskbarWindow::Refresh() {
     if (!m_hwnd || !IsWindowVisible(m_hwnd)) return;
     RebuildLayout();
     InvalidateRect(m_hwnd, nullptr, TRUE);
+    if (g_hover.IsVisible()) g_hover.RefreshContent(m_hwnd);
+}
+
+void TaskbarWindow::RecreateFont() {
+    CreateFontIfNeed();
+    m_lastX = m_lastY = -9999;
+    RepositionIfNeeded();
+}
+
+// 鼠标悬停检测（定时轮询）：色键透明像素不接收鼠标消息，
+// 因此用光标位置与窗口矩形判断，悬停在整个读数区域内都触发详情
+void TaskbarWindow::UpdateHover() {
+    const AppConfig& cfg = Config::Get();
+    if (!m_hwnd || !IsWindowVisible(m_hwnd) || !cfg.taskbar_enabled || cfg.detailLines.empty()) {
+        g_hover.Hide();
+        return;
+    }
+    POINT pt{};
+    GetCursorPos(&pt);
+    RECT rc{};
+    GetWindowRect(m_hwnd, &rc);
+    if (PtInRect(&rc, pt)) g_hover.ShowNear(m_hwnd);
+    else g_hover.Hide();
 }
 
 // ============================================================
@@ -403,4 +409,207 @@ LRESULT TaskbarWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
     }
 
     return DefWindowProcW(m_hwnd, msg, wp, lp);
+}
+
+// ============================================================
+// 悬浮详情窗口实现
+// ============================================================
+
+static constexpr wchar_t kHoverClass[] = L"MonitorHoverWindow";
+
+bool HoverWindow::Create(HINSTANCE hInst) {
+    if (m_hwnd) return true;
+
+    static bool classRegistered = false;
+    if (!classRegistered) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = WndProcThunk;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = nullptr;
+        wc.lpszClassName = kHoverClass;
+        RegisterClassW(&wc);
+        classRegistered = true;
+    }
+
+    m_hwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        kHoverClass, L"", WS_POPUP,
+        0, 0, 10, 10, nullptr, nullptr, hInst, this);
+    return m_hwnd != nullptr;
+}
+
+void HoverWindow::Destroy() {
+    if (m_font) { DeleteObject(m_font); m_font = nullptr; }
+    if (m_memdc) { DeleteDC(m_memdc); m_memdc = nullptr; }
+    if (m_dib) { DeleteObject(m_dib); m_dib = nullptr; }
+    m_bits = nullptr;
+    m_w = m_h = 0;
+    if (m_hwnd) {
+        DestroyWindow(m_hwnd);
+        m_hwnd = nullptr;
+    }
+}
+
+void HoverWindow::Hide() {
+    if (m_hwnd && IsWindowVisible(m_hwnd)) ShowWindow(m_hwnd, SW_HIDE);
+}
+
+void HoverWindow::ShowNear(HWND anchor) {
+    if (IsVisible()) return;   // 已显示时内容更新交给 RefreshContent
+    Render(anchor);
+}
+
+void HoverWindow::RefreshContent(HWND anchor) {
+    if (!IsVisible()) return;
+    Render(anchor);
+}
+
+LRESULT CALLBACK HoverWindow::WndProcThunk(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    auto* self = reinterpret_cast<HoverWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self) return self->WndProc(msg, wp, lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT HoverWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_PAINT:
+        return 0;   // 内容由 UpdateLayeredWindow 更新
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_NCHITTEST:
+        return HTTRANSPARENT;   // 不拦截鼠标
+    }
+    return DefWindowProcW(m_hwnd, msg, wp, lp);
+}
+
+void HoverWindow::Render(HWND anchor) {
+    const AppConfig& cfg = Config::Get();
+    if (cfg.detailLines.empty() || !anchor) {
+        Hide();
+        return;
+    }
+    MonitorData d = g_collector.Snapshot();
+
+    // 展开模板行（行内也支持 \n 换行；$占位符替换为实时数值）
+    std::vector<std::wstring> lines;
+    for (const auto& ln : cfg.detailLines) {
+        size_t start = 0;
+        while (true) {
+            size_t pos = ln.find(L'\n', start);
+            if (pos == std::wstring::npos) {
+                lines.push_back(ExpandTemplate(ln.substr(start), d));
+                break;
+            }
+            lines.push_back(ExpandTemplate(ln.substr(start, pos - start), d));
+            start = pos + 1;
+        }
+    }
+    if (lines.empty()) {
+        Hide();
+        return;
+    }
+
+    // DPI 缩放与字体
+    double scale = 1.0;
+    HDC dc0 = GetDC(nullptr);
+    if (dc0) {
+        scale = static_cast<double>(GetDeviceCaps(dc0, LOGPIXELSY)) / 96.0;
+        ReleaseDC(nullptr, dc0);
+    }
+    int fontH = static_cast<int>(13 * scale);
+    if (fontH < 8) fontH = 8;
+    if (m_font) { DeleteObject(m_font); m_font = nullptr; }
+    m_font = CreateFontW(
+        -fontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+
+    int padX = static_cast<int>(14 * scale);
+    int padY = static_cast<int>(8 * scale);
+    int gap = static_cast<int>(3 * scale);
+
+    // 测量文本宽高
+    int maxW = 0;
+    int lineH = 10;
+    HDC dc = GetDC(nullptr);
+    HFONT oldFont = static_cast<HFONT>(SelectObject(dc, m_font));
+    TEXTMETRICW tm{};
+    if (GetTextMetrics(dc, &tm)) lineH = tm.tmHeight + gap;
+    for (const auto& ln : lines) {
+        SIZE ext{};
+        GetTextExtentPoint32W(dc, ln.c_str(), static_cast<int>(ln.size()), &ext);
+        maxW = std::max(maxW, static_cast<int>(ext.cx));
+    }
+    SelectObject(dc, oldFont);
+    ReleaseDC(nullptr, dc);
+
+    int w = maxW + padX * 2;
+    int h = lineH * static_cast<int>(lines.size()) + padY * 2 - gap;
+    if (w < 40) w = 40;
+    if (h < 20) h = 20;
+
+    // 尺寸变化时重建 DIB
+    if (m_dib && (w != m_w || h != m_h)) {
+        DeleteObject(m_dib);
+        m_dib = nullptr;
+        if (m_memdc) { DeleteDC(m_memdc); m_memdc = nullptr; }
+    }
+    if (!m_dib) {
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;    // 上到下，便于逐行填充
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        m_dib = CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &m_bits, nullptr, 0);
+        if (!m_dib) return;
+        m_memdc = CreateCompatibleDC(nullptr);
+        SelectObject(m_memdc, m_dib);
+        m_w = w;
+        m_h = h;
+    }
+
+    // 填充深色半透明背景 + 边框（32 位 DIB：DWORD = A<<24|R<<16|G<<8|B）
+    DWORD* px = static_cast<DWORD*>(m_bits);
+    const DWORD bg = (208u << 24) | (38u << 16) | (36u << 8) | 33u;
+    const DWORD border = (208u << 24) | (98u << 16) | (94u << 8) | 88u;
+    for (int i = 0; i < w * h; ++i) px[i] = bg;
+    for (int x = 0; x < w; ++x) { px[x] = border; px[(h - 1) * w + x] = border; }
+    for (int y = 0; y < h; ++y) { px[y * w] = border; px[y * w + w - 1] = border; }
+
+    // 绘制白色文本
+    SelectObject(m_memdc, m_font);
+    SetBkMode(m_memdc, TRANSPARENT);
+    SetTextColor(m_memdc, RGB(240, 240, 240));
+    for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+        TextOutW(m_memdc, padX, padY + i * lineH,
+            lines[i].c_str(), static_cast<int>(lines[i].size()));
+    }
+
+    // 定位：右对齐读数窗口、位于其上方；上方空间不足时改放下方
+    RECT ar{};
+    GetWindowRect(anchor, &ar);
+    int x = ar.right - w;
+    int y = ar.top - h - 6;
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    if (x < work.left) x = work.left;
+    if (x + w > work.right) x = work.right - w;
+    if (y < work.top) y = ar.bottom + 6;
+    if (y + h > work.bottom) y = work.bottom - h;
+
+    SetWindowPos(m_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+
+    POINT ptl{ static_cast<LONG>(x), static_cast<LONG>(y) };
+    POINT ptSrc{ 0, 0 };
+    SIZE sz{ w, h };
+    BLENDFUNCTION bf{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    UpdateLayeredWindow(m_hwnd, nullptr, &ptl, &sz, m_memdc, &ptSrc, 0, &bf, ULW_ALPHA);
+    ShowWindow(m_hwnd, SW_SHOWNOACTIVATE);
 }

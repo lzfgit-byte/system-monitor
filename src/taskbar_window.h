@@ -5,8 +5,9 @@
 // 顶层透明悬浮窗覆盖在任务栏托盘区（TrayNotifyWnd）左侧
 // （嵌入子窗口在 Win11 任务栏合成渲染下不显示，实测）。
 // 背景用色键抠像实现透明；白色文字，借鉴 TrafficMonitor 的
-// 两行紧凑样式。启用项按固定顺序每 2 个自动分一列（上/下），
-// 列宽跨行取最大值保证垂直对齐；可自由勾选，奇数个时末位多余一项不显示。
+// 两行紧凑样式。勾选项按用户自定义顺序每 2 个自动分一列（上/下），
+// 列宽跨行取最大值保证垂直对齐；标题可自定义；奇数个时末位多余一项不显示。
+// 鼠标悬停时弹出详情窗口，内容为用户自定义模板（$占位符展开）。
 // ============================================================
 
 #ifndef NOMINMAX
@@ -27,6 +28,8 @@ public:
     void Refresh();               // 数据更新后重绘（并重新计算宽度）
     void RepositionIfNeeded();    // 定时检测任务栏几何变化
     void ReassertTopmost();       // 强制回到置顶带最上层（NOTOPMOST→TOPMOST）
+    void RecreateFont();          // 字号变更后重建字体并重排
+    void UpdateHover();           // 定时检测鼠标是否悬停在读数上，控制详情窗口
     HWND Hwnd() const { return m_hwnd; }
     bool IsVisible() const { return m_hwnd && IsWindowVisible(m_hwnd); }
 
@@ -63,4 +66,32 @@ private:
     std::vector<int> m_colW;                     // 每列宽度（跨行取最大，保证对齐）
 };
 
+// ============================================================
+// 悬浮详情窗口：鼠标悬停在任务栏读数上时，展示用户自定义模板内容
+// 逐像素 Alpha（UpdateLayeredWindow）实现深色半透明底，不拦截鼠标
+// ============================================================
+
+class HoverWindow {
+public:
+    bool Create(HINSTANCE hInst);
+    void Destroy();
+    void ShowNear(HWND anchor);       // 未显示时在锚点窗口上方渲染并显示
+    void RefreshContent(HWND anchor); // 已显示时重渲染（数据更新后调用）
+    void Hide();
+    bool IsVisible() const { return m_hwnd && IsWindowVisible(m_hwnd); }
+
+private:
+    static LRESULT CALLBACK WndProcThunk(HWND, UINT, WPARAM, LPARAM);
+    LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam);
+    void Render(HWND anchor);
+
+    HWND m_hwnd = nullptr;
+    HFONT m_font = nullptr;
+    HBITMAP m_dib = nullptr;
+    HDC m_memdc = nullptr;
+    void* m_bits = nullptr;
+    int m_w = 0, m_h = 0;
+};
+
 extern TaskbarWindow g_taskbar;
+extern HoverWindow g_hover;

@@ -31,7 +31,6 @@ private:
     void OnCommand(int ctrlId);
     void OnTrayMessage(LPARAM lParam);
     void ApplyConfigToControls();
-    void UpdateOddHint();         // 按当前选择刷新奇数红色提示
     void CreateControls();
     void CreateFonts();
 
@@ -44,20 +43,9 @@ private:
     HFONT m_fontCaption = nullptr; // 曲线说明字体
 
     // 设置控件
-    HWND m_chkTaskbar = nullptr;
-    HWND m_chkDown = nullptr;
-    HWND m_chkUp = nullptr;
-    HWND m_chkCpu = nullptr;
-    HWND m_chkMem = nullptr;
-    HWND m_chkDiskRead = nullptr;
-    HWND m_chkDiskWrite = nullptr;
-    HWND m_chkGpu = nullptr;
-    HWND m_chkVram = nullptr;
-    HWND m_chkCpuTemp = nullptr;
-    HWND m_chkGpuTemp = nullptr;
     HWND m_chkAutostart = nullptr;
-    HWND m_lblOdd = nullptr;      // 奇数红色提示标签
     HWND m_cboInterval = nullptr;
+    HWND m_btnSettings = nullptr; // 打开任务栏显示设置窗口
     HWND m_btnClose = nullptr;
     HWND m_btnExit = nullptr;
 

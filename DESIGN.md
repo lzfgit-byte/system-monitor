@@ -68,7 +68,9 @@ monitor.exe（普通用户）                     cputemp.exe（提权，require
 | `src/pdh_query.h/.cpp` | PDH 性能计数器封装（单值查询 / 通配符实例数组查询） |
 | `src/nvml_helper.h/.cpp` | NVML 动态加载封装（使用率/显存/温度/功率/风扇） |
 | `src/taskbar_window.h/.cpp` | 任务栏读数悬浮窗：定位、两行网格布局、Z 序维护 |
-| `src/panel_window.h/.cpp` | 面板窗口：数据行、曲线绘制、设置控件、奇数红字提示 |
+| `src/taskbar_window.h/.cpp` | 任务栏读数悬浮窗：定位、两行网格布局、Z 序维护；悬浮详情窗口（UpdateLayeredWindow） |
+| `src/panel_window.h/.cpp` | 面板窗口：数据行、曲线绘制、基础设置（自启/间隔）、打开设置窗口按钮 |
+| `src/settings_window.h/.cpp` | 任务栏显示设置窗口：勾选/排序/自定义标题/字号/详情模板 |
 | `src/config.h/.cpp` | INI 配置读写、开机自启注册表 |
 | `tools/cputemp/` | 辅助进程（C#，net10.0-windows）：传感器读取与共享文件写入 |
 | `tools/gen_icon.py` | 图标生成（纯标准库） |
@@ -162,9 +164,9 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
   （CPU 系橙、GPU 系青、温度红、风扇灰）；
 - 两条历史曲线（GDI 绘制，白底点线网格）：CPU 使用率（固定 0–100 刻度）、
   网速（自动刻度，下限 64 KB/s 防抖动），右上角绘制当前值/峰值信息；
-- 设置区：任务栏显示主开关 + **奇数红字提示标签** + 10 个显示项复选框
-  （4 行排列，顺序与任务栏自动分列顺序一致）+ 开机自启 + 刷新间隔下拉 +
-  隐藏到托盘/退出按钮；
+- 设置区：开机自启 + 刷新间隔下拉 + **任务栏设置**按钮（打开独立设置窗口）+
+  隐藏到托盘/退出按钮；任务栏显示项的勾选/排序/标题等设置全部在设置窗口中
+  （面板因此变矮，CLIENT_H 736 → 610）；
 - 关闭按钮 = 隐藏到托盘（退出需用按钮或托盘右键菜单）；
 - 所有布局常量以 96 DPI 为基准，经 `S()` 宏（`MulDiv`）按实际 DPI 缩放。
 
@@ -174,20 +176,39 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
   colorkey RGB(1,1,1) 透明背景，两行白色文字；
 - 锚定：`FindWindow` 找 `TrayNotifyWnd`，窗口左缘贴其左侧、高度对齐任务栏；
   2 秒定时器检测几何变化重锚定（多显示器/分辨率变化）；
-- **两行网格布局**（模仿 TrafficMonitor）：按 `Config::kItemOrder` 固定顺序收集
-  启用项，每 2 项成一列（上/下两行）；列宽取两行中较宽者以保证纵向对齐；
-  启用项为奇数时末位多余一项不显示（与面板红字提示呼应）；
+- **两行网格布局**（模仿 TrafficMonitor）：按 `Config::itemOrder`（用户自定义顺序）
+  收集勾选项，每 2 项成一列（上/下两行）；单元格文本 = 自定义标题（留空用默认）
+  + ": " + 带单位数值；列宽取两行中较宽者以保证纵向对齐；
+  勾选项为奇数时末位多余一项不显示（与设置窗口红字提示呼应）；
 - **Z 序维护**：点击任务栏会让 Explorer 把任务栏拉回置顶带最上层，压住读窗。
   恢复必须 `HWND_NOTOPMOST → HWND_TOPMOST` 两步（已是置顶的窗口再设 TOPMOST
   不会重排）；用 `SetWinEventHook(EVENT_OBJECT_REORDER)` 事件驱动立即恢复，
   500 ms 防抖 + 自身操作标志防自激循环，2 秒定时器兜底；
 - 左键点击读窗打开面板。
 
-### 6.3 奇数规则与红字提示
+### 6.3 悬浮详情窗口（HoverWindow）
 
-显示项允许自由勾选（含奇数）。奇数时任务栏末位多余一项不显示；
-面板主开关右侧的红色 STATIC 标签实时提示"奇数时末尾一项不显示，请重新选择"
-（偶数时清空）。不使用弹窗，避免打断勾选操作。
+- 鼠标悬停在读窗区域上时，在其上方（右对齐）弹出深色半透明详情窗，
+  内容为 `Config::detailLines` 模板经 `ExpandTemplate()` 展开的实时值；
+- 读窗背景是 colorkey 抠像，**透明像素不接收鼠标消息**，WM_MOUSEMOVE 只在
+  文字笔画上触发；因此悬停检测用 100 ms 定时器轮询 `GetCursorPos` 与读窗
+  矩形（见 §9 坑 12），整个读数区域悬停都有效；
+- 窗口为 `WS_POPUP` + `WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE |
+  WS_EX_TOOLWINDOW`，`WM_NCHITTEST` 返回 `HTTRANSPARENT` 不拦截鼠标；
+  内容用 32 位 DIB + `UpdateLayeredWindow`（ULW_ALPHA）逐像素合成，
+  尺寸不变时复用 DIB，仅重绘文本；
+- 数据更新（WM_DATA_UPDATED）与读窗重锚定时若详情窗可见则重渲染，保持数值新鲜。
+
+### 6.4 设置窗口（settings_window.cpp）与奇数规则
+
+- 15 行项目列表，每行：勾选框 + 项目名 + 标题编辑框 + ↑/↓ 排序按钮。
+  行按 `itemOrder` 位置渲染（与任务栏展示顺序一致），排序后整体重同步；
+- 编辑框用 `EN_CHANGE` 实时保存（标题、字号、详情模板），`m_syncing` 标志
+  抑制配置回填时触发的伪事件；
+- 勾选奇数时末位一项不显示，窗口内红色 STATIC 标签实时提示（偶数时清空）；
+- 详情模板为多行编辑框，每行一条模板，占位符说明以灰色小字列于其上方；
+- "恢复默认"重置顺序/勾选/标题/模板；字号编辑框限 10–28，变更后
+  `TaskbarWindow::RecreateFont()` 立即生效。
 
 ## 7. 配置设计
 
@@ -201,10 +222,18 @@ cpu_temp_sidecar=1           ; 是否启动辅助进程
 show_panel_on_start=1
 [taskbar]
 enabled=1
-item_down/item_up/item_cpu/item_mem/item_disk_read/item_disk_write/
-item_gpu/item_vram/item_cpu_temp/item_gpu_temp=0|1
 font_size=15
+order=down,up,cpu,...        ; 全部 15 项 ID 的展示顺序（用户可任意排序）
+shown=down,up,cpu,mem        ; 勾选显示的项 ID 列表
+[labels]
+<id>=                        ; 每项自定义标题，空 = 默认标题
+[detail]
+lines=5                      ; 悬浮详情模板行数（0–32）
+line_1=CPU: $cpu 温度 $cputemp ...
 ```
+
+旧版本（`item_*` 布尔键）自动迁移：已勾选项排前（保持旧展示顺序）、
+未勾选项按规范顺序补后；首次加载即回写新格式并删除旧键。
 
 开机自启以注册表为准（`AutostartEnabled()` 读取实际状态回填复选框）。
 
@@ -260,6 +289,10 @@ LibreHardwareMonitor 的托管库位于输出 `runtimes\win-x64\lib\net10.0\` �
     `Start-Process taskkill -Verb RunAs`。
 11. **DPI**：主进程 `SetProcessDPIAware()` + manifest 声明；全部布局常量
     以 96 DPI 基准乘缩放系数。
+12. **colorkey 透明像素不接收鼠标**：读窗背景为色键抠像，鼠标只有落在文字
+    笔画上才产生 WM_MOUSEMOVE，悬停详情因此改用定时器轮询光标位置实现。
+13. **SetWindowPos 忘加 SWP_NOMOVE|SWP_NOSIZE 会把窗口缩成 0×0**：
+    外部脚本调整窗口层级时踩到过（设置窗口被压扁），属调用方注意事项。
 
 ## 10. 验证方法
 

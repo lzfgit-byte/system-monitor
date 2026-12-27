@@ -2,6 +2,7 @@
 #include <shlobj.h>
 #include <cstdio>
 #include <cwchar>
+#include <cwctype>
 
 MonitorData g_data;
 CRITICAL_SECTION g_data_cs;
@@ -101,4 +102,139 @@ std::wstring ExeDirPath() {
     std::wstring full = path;
     size_t pos = full.find_last_of(L'\\');
     return (pos == std::wstring::npos) ? std::wstring(L".") : full.substr(0, pos);
+}
+
+// ============================================================
+// 任务栏显示项与模板占位符
+// ============================================================
+
+const TaskItemInfo kTaskItems[ITEM_COUNT] = {
+    { L"down",      L"下载速度",    L"↓" },
+    { L"up",        L"上传速度",    L"↑" },
+    { L"cpu",       L"CPU 使用率",  L"CPU" },
+    { L"cpupower",  L"CPU 功率",    L"CPU功率" },
+    { L"cpufan",    L"CPU 风扇",    L"CPU风扇" },
+    { L"cputemp",   L"CPU 温度",    L"CPU温" },
+    { L"mem",       L"内存",        L"内存" },
+    { L"diskusage", L"磁盘占用",    L"磁盘" },
+    { L"diskread",  L"磁盘读取",    L"读" },
+    { L"diskwrite", L"磁盘写入",    L"写" },
+    { L"gpu",       L"GPU 使用率",  L"GPU" },
+    { L"gpupower",  L"GPU 功率",    L"GPU功率" },
+    { L"gpufan",    L"GPU 风扇",    L"GPU风扇" },
+    { L"vram",      L"GPU 显存",    L"显存" },
+    { L"gputemp",   L"GPU 温度",    L"GPU温" },
+};
+
+int FindTaskItemById(const std::wstring& id) {
+    std::wstring lower;
+    lower.reserve(id.size());
+    for (wchar_t c : id) lower.push_back(static_cast<wchar_t>(towlower(c)));
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        std::wstring cur = kTaskItems[i].id;
+        for (wchar_t& c : cur) c = static_cast<wchar_t>(towlower(c));
+        if (cur == lower) return i;
+    }
+    return -1;
+}
+
+std::wstring TaskItemValue(int item, const MonitorData& d) {
+    wchar_t buf[96];
+    switch (item) {
+    case ITEM_DOWN:  return FormatSpeed(d.net_down_bps);
+    case ITEM_UP:    return FormatSpeed(d.net_up_bps);
+    case ITEM_CPU:
+        swprintf(buf, 96, L"%d %%", d.cpu_usage);
+        return buf;
+    case ITEM_CPU_POWER:
+        if (d.cpu_power_w >= 0) swprintf(buf, 96, L"%.1f W", d.cpu_power_w);
+        else wcscpy_s(buf, L"--");
+        return buf;
+    case ITEM_CPU_FAN:
+        if (d.cpu_fan_rpm >= 0) swprintf(buf, 96, L"%d RPM", d.cpu_fan_rpm);
+        else wcscpy_s(buf, L"--");
+        return buf;
+    case ITEM_CPU_TEMP: return FormatTemp(d.cpu_temp);
+    case ITEM_MEM:
+        swprintf(buf, 96, L"%d %%", d.mem_usage);
+        return buf;
+    case ITEM_DISK_USAGE:
+        swprintf(buf, 96, L"%d %%", d.disk_usage);
+        return buf;
+    case ITEM_DISK_READ:  return FormatSpeed(d.disk_read_bps);
+    case ITEM_DISK_WRITE: return FormatSpeed(d.disk_write_bps);
+    case ITEM_GPU:
+        if (d.gpu_available) swprintf(buf, 96, L"%d %%", d.gpu_usage);
+        else wcscpy_s(buf, L"--");
+        return buf;
+    case ITEM_GPU_POWER:
+        if (d.gpu_power_w >= 0) swprintf(buf, 96, L"%.1f W", d.gpu_power_w);
+        else wcscpy_s(buf, L"--");
+        return buf;
+    case ITEM_GPU_FAN:
+        if (d.gpu_fan_rpm >= 0) swprintf(buf, 96, L"%d RPM", d.gpu_fan_rpm);
+        else wcscpy_s(buf, L"--");
+        return buf;
+    case ITEM_VRAM:
+        if (d.gpu_vram_total_mb > 0)
+            swprintf(buf, 96, L"%.1f/%.1f G", d.gpu_vram_used_mb / 1024.0, d.gpu_vram_total_mb / 1024.0);
+        else wcscpy_s(buf, L"--");
+        return buf;
+    case ITEM_GPU_TEMP: return FormatTemp(d.gpu_temp);
+    }
+    return L"--";
+}
+
+std::wstring ExpandTemplate(const std::wstring& tpl, const MonitorData& d) {
+    std::wstring out;
+    size_t i = 0;
+    while (i < tpl.size()) {
+        if (tpl[i] != L'$') {
+            out.push_back(tpl[i]);
+            ++i;
+            continue;
+        }
+        // "$$" 转义为单个 "$"
+        if (i + 1 < tpl.size() && tpl[i + 1] == L'$') {
+            out.push_back(L'$');
+            i += 2;
+            continue;
+        }
+        // 读取占位符标识符（字母/数字/下划线），贪婪匹配避免 $cpu 抢占 $cpupower 前缀
+        size_t j = i + 1;
+        while (j < tpl.size() && (iswalnum(tpl[j]) || tpl[j] == L'_')) ++j;
+        if (j == i + 1) {
+            out.push_back(tpl[i]);   // "$" 后无标识符，原样保留
+            ++i;
+            continue;
+        }
+        std::wstring name = tpl.substr(i + 1, j - i - 1);
+        for (wchar_t& c : name) c = static_cast<wchar_t>(towlower(c));
+
+        std::wstring val;
+        if (name == L"memused")       val = FormatSizeMb(d.mem_used_mb);
+        else if (name == L"memtotal") val = FormatSizeMb(d.mem_total_mb);
+        else {
+            int idx = FindTaskItemById(name);
+            if (idx >= 0) val = TaskItemValue(idx, d);
+        }
+        if (val.empty()) {
+            out.append(tpl, i, j - i);   // 未知占位符原样保留
+        } else {
+            out.append(val);
+        }
+        i = j;
+    }
+    return out;
+}
+
+const std::vector<std::wstring>& DefaultDetailTemplate() {
+    static const std::vector<std::wstring> lines = {
+        L"CPU: $cpu   温度 $cputemp   功率 $cpupower   风扇 $cpufan",
+        L"内存: $mem   (已用 $memused / 共 $memtotal)",
+        L"网络: ↓ $down   ↑ $up",
+        L"磁盘: $diskusage   读 $diskread   写 $diskwrite",
+        L"GPU: $gpu   温度 $gputemp   功率 $gpupower   风扇 $gpufan   显存 $vram",
+    };
+    return lines;
 }

@@ -4,24 +4,22 @@
 // ============================================================
 
 #include <string>
+#include <vector>
+#include "common.h"
 
 struct AppConfig {
     int refresh_interval_ms = 1000;    // 采样间隔（毫秒）
     bool taskbar_enabled = true;       // 显示任务栏读数窗口
-    bool taskbar_net_down = true;      // 任务栏显示下载速度
-    bool taskbar_net_up = true;        // 任务栏显示上传速度
-    bool taskbar_cpu = true;           // 任务栏显示 CPU 使用率
-    bool taskbar_mem = true;           // 任务栏显示内存使用率
-    bool taskbar_disk_read = false;    // 任务栏显示磁盘读取速度
-    bool taskbar_disk_write = false;   // 任务栏显示磁盘写入速度
-    bool taskbar_gpu = false;          // 任务栏显示 GPU 使用率
-    bool taskbar_vram = false;         // 任务栏显示 GPU 显存
-    bool taskbar_cpu_temp = false;     // 任务栏显示 CPU 温度
-    bool taskbar_gpu_temp = false;     // 任务栏显示 GPU 温度
     int taskbar_font_size = 15;        // 任务栏字号（像素）
     bool autostart = false;            // 开机自动启动
     bool cpu_temp_sidecar = true;      // 启动 CPU 温度辅助进程 cputemp.exe
     bool show_panel_on_start = true;   // 启动时显示面板
+
+    // 任务栏显示项自定义（索引均为规范项 0..ITEM_COUNT-1）
+    std::vector<int> itemOrder;            // 展示顺序：全部项目，用户可任意排序
+    std::vector<uint8_t> itemSelected;     // 是否勾选显示（按规范项索引）
+    std::vector<std::wstring> itemLabels;  // 自定义标题（按规范项索引，空 = 默认标题）
+    std::vector<std::wstring> detailLines; // 悬浮详情模板（每行一条，$占位符引用数值）
 };
 
 namespace Config {
@@ -32,9 +30,8 @@ AppConfig& Get();
 
 std::wstring ConfigPath();
 
-// 任务栏显示项的固定顺序（相关项相邻，用于自动分列：
-// 下载/上传同列，CPU 与 CPU 温度同列，依此类推）
-extern bool AppConfig::* const kItemOrder[10];
+// 恢复任务栏显示默认值：顺序、勾选、标题、悬浮模板
+void ResetTaskbarItems();
 
 // 开机自启：写/删 HKCU\...\Run 注册表值
 void SetAutostart(bool enabled);

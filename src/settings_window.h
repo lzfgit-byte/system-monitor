@@ -1,0 +1,64 @@
+#pragma once
+// ============================================================
+// 任务栏显示设置窗口
+//
+// 从面板"任务栏设置"按钮打开：
+//   - 任务栏显示开关、字号
+//   - 全部监控项目的勾选、排序（上/下移）、自定义标题
+//   - 悬浮详情模板（每行一条，$占位符引用数值）
+// ============================================================
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include "common.h"
+
+class SettingsWindow {
+public:
+    bool Create(HINSTANCE hInst);
+    void Destroy();
+    void Show(bool show = true);
+    void RefreshFromConfig();    // 从配置同步全部控件
+    HWND Hwnd() const { return m_hwnd; }
+
+private:
+    struct Row {
+        HWND chk = nullptr;      // 勾选框
+        HWND name = nullptr;     // 项目名称标签
+        HWND edit = nullptr;     // 标题编辑框
+        HWND up = nullptr;       // 上移按钮
+        HWND down = nullptr;     // 下移按钮
+    };
+
+    static LRESULT CALLBACK WndProcThunk(HWND, UINT, WPARAM, LPARAM);
+    LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam);
+
+    void CreateControls();
+    void CreateFonts();
+    void SyncRow(int row);
+    void UpdateOddHint();
+    void OnCommand(int ctrlId, int notify);
+    void MoveItem(int row, int delta);
+
+    HWND m_hwnd = nullptr;
+    HINSTANCE m_inst = nullptr;
+    int m_scalePct = 100;
+    bool m_syncing = false;      // 同步控件期间抑制 EN_CHANGE
+
+    HFONT m_font = nullptr;      // 常规字体
+    HFONT m_fontSmall = nullptr; // 说明文字小字体
+
+    HWND m_chkEnable = nullptr;
+    HWND m_editFont = nullptr;
+    Row m_rows[ITEM_COUNT];
+    HWND m_lblOdd = nullptr;
+    HWND m_lblHint1 = nullptr;
+    HWND m_lblHint2 = nullptr;
+    HWND m_editDetail = nullptr;
+};
+
+extern SettingsWindow g_settings;
