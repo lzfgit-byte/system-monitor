@@ -190,6 +190,7 @@ static void ParseConfigFile() {
     }
 
     // ---- 悬浮详情模板 ----
+    g_config.hover_detail_enabled = ReadBool(L"detail", L"enabled", true);
     int n = ReadInt(L"detail", L"lines", -1);
     if (n < 0) {
         g_config.detailLines = DefaultDetailTemplate();
@@ -328,6 +329,8 @@ static void SaveTo(const std::wstring& path) {
     }
 
     // 悬浮详情模板
+    WritePrivateProfileStringW(L"detail", L"enabled",
+        g_config.hover_detail_enabled ? L"1" : L"0", path.c_str());
     int n = static_cast<int>(g_config.detailLines.size());
     if (n > 32) n = 32;
     WritePrivateProfileStringW(L"detail", L"lines", std::to_wstring(n).c_str(), path.c_str());

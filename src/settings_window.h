@@ -57,6 +57,7 @@ private:
 
     HWND m_chkEnable = nullptr;
     HWND m_chkOverEnable = nullptr;  // 额头读数条开关
+    HWND m_chkHoverEnable = nullptr; // 悬浮详情弹窗显示开关
     HWND m_cboMode = nullptr;        // 配置模式下拉框（可选择切换、输入新名保存）
     HWND m_editFont = nullptr;
     HWND m_editPath = nullptr;   // 当前生效的配置文件路径（只读显示）

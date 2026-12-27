@@ -546,6 +546,34 @@ void PanelWindow::OnCommand(int ctrlId) {
     }
 }
 
+// 托盘右键菜单：显示面板 / 配置模式子菜单 / 退出。
+// 任务栏读数窗口右键（WM_SHOW_TRAYMENU）复用同一菜单。
+static void ShowTrayContextMenu(HWND anchor) {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, ID_MENU_SHOW, L"显示面板");
+
+    // 配置模式子菜单：快速切换（当前模式打勾）；无模式时不显示
+    g_trayModes = Config::ListModes();
+    if (!g_trayModes.empty()) {
+        HMENU sub = CreatePopupMenu();
+        for (size_t i = 0; i < g_trayModes.size(); ++i) {
+            UINT flags = MF_STRING;
+            if (g_trayModes[i] == Config::Get().activeMode) flags |= MF_CHECKED;
+            AppendMenuW(sub, flags, ID_MENU_MODE_BASE + static_cast<int>(i),
+                g_trayModes[i].c_str());
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), L"配置模式");
+    }
+
+    AppendMenuW(menu, MF_STRING, ID_BTN_EXIT, L"退出");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    SetForegroundWindow(anchor);   // 菜单才能正确消失
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, anchor, nullptr);
+    DestroyMenu(menu);
+}
+
 void PanelWindow::OnTrayMessage(LPARAM lParam) {
     switch (LOWORD(lParam)) {
     case WM_LBUTTONUP:
@@ -559,29 +587,7 @@ void PanelWindow::OnTrayMessage(LPARAM lParam) {
         break;
 
     case WM_RBUTTONUP: {
-        HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, ID_MENU_SHOW, L"显示面板");
-
-        // 配置模式子菜单：快速切换（当前模式打勾）；无模式时不显示
-        g_trayModes = Config::ListModes();
-        if (!g_trayModes.empty()) {
-            HMENU sub = CreatePopupMenu();
-            for (size_t i = 0; i < g_trayModes.size(); ++i) {
-                UINT flags = MF_STRING;
-                if (g_trayModes[i] == Config::Get().activeMode) flags |= MF_CHECKED;
-                AppendMenuW(sub, flags, ID_MENU_MODE_BASE + static_cast<int>(i),
-                    g_trayModes[i].c_str());
-            }
-            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), L"配置模式");
-        }
-
-        AppendMenuW(menu, MF_STRING, ID_BTN_EXIT, L"退出");
-
-        POINT pt{};
-        GetCursorPos(&pt);
-        SetForegroundWindow(m_hwnd);   // 菜单才能正确消失
-        TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, m_hwnd, nullptr);
-        DestroyMenu(menu);
+        ShowTrayContextMenu(m_hwnd);
         break;
     }
     }
@@ -622,6 +628,10 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_SHOW_PANEL:
         Show(true);
+        return 0;
+
+    case WM_SHOW_TRAYMENU:
+        ShowTrayContextMenu(m_hwnd);
         return 0;
 
     case WM_TRAYICON:

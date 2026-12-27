@@ -15,6 +15,7 @@
 #define WM_SHOW_PANEL   (WM_APP + 2)   // 请求显示面板窗口
 #define WM_TRAYICON     (WM_APP + 3)   // 托盘图标回调消息
 #define WM_REFRESH_UI   (WM_APP + 4)   // 配置变化，刷新界面
+#define WM_SHOW_TRAYMENU (WM_APP + 5)  // 显示托盘右键菜单（任务栏读数右键触发）
 
 // ---- 监控数据快照 ----
 struct MonitorData {

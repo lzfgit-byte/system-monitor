@@ -22,6 +22,7 @@ static constexpr int ID_DOWN_BASE = 270;   // 下移按钮：ID_DOWN_BASE + 行�
 static constexpr int ID_HINT1 = 300;
 static constexpr int ID_HINT2 = 301;
 static constexpr int ID_DETAIL = 302;
+static constexpr int ID_HOVER_ENABLE = 303; // 悬浮详情弹窗显示开关
 static constexpr int ID_RESTORE = 310;
 static constexpr int ID_CLOSE = 311;
 static constexpr int ID_BROWSE = 312;
@@ -325,9 +326,16 @@ void SettingsWindow::CreateControls() {
         SendMessageW(m_ovDown[i], WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
     }
 
-    // 悬浮详情模板说明
+    // 悬浮详情：显示开关 + 模板说明
+    m_chkHoverEnable = CreateWindowW(L"BUTTON", L"显示悬浮内容",
+        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+        S(X), S(DETAIL_CAP_Y - 2), S(110), S(22),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_HOVER_ENABLE)),
+        m_inst, nullptr);
+    SendMessageW(m_chkHoverEnable, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
     HWND cap = CreateWindowW(L"STATIC", L"悬浮详细内容（鼠标悬停在任务栏读数上时显示，每行一条）:",
-        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y), S(688), S(18),
+        WS_CHILD | WS_VISIBLE, S(X + 116), S(DETAIL_CAP_Y), S(572), S(18),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(cap, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
@@ -429,6 +437,8 @@ void SettingsWindow::RefreshFromConfig() {
     RefreshModeCombo();
 
     SendMessageW(m_chkEnable, BM_SETCHECK, cfg.taskbar_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+
+    SendMessageW(m_chkHoverEnable, BM_SETCHECK, cfg.hover_detail_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
 
     SendMessageW(m_chkOverEnable, BM_SETCHECK, cfg.overlay_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
     for (int i = 0; i < ITEM_COUNT; ++i) {
@@ -616,6 +626,14 @@ void SettingsWindow::OnCommand(int ctrlId, int notify) {
         cfg.overlay_enabled = (SendMessageW(m_chkOverEnable, BM_GETCHECK, 0, 0) == BST_CHECKED);
         Config::Save();
         OnConfigChanged();
+        return;
+    }
+
+    // 悬浮详情弹窗显示/隐藏（关闭时立即隐藏当前已显示的弹窗）
+    if (ctrlId == ID_HOVER_ENABLE) {
+        cfg.hover_detail_enabled = (SendMessageW(m_chkHoverEnable, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        Config::Save();
+        if (!cfg.hover_detail_enabled) g_hover.Hide();
         return;
     }
 

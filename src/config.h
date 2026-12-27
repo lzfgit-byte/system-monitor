@@ -21,6 +21,7 @@ struct AppConfig {
     std::vector<uint8_t> itemSelected;     // 是否勾选显示（按规范项索引）
     std::vector<std::wstring> itemLabels;  // 自定义标题（按规范项索引，空 = 默认标题）
     std::vector<std::wstring> detailLines; // 悬浮详情模板（每行一条，$占位符引用数值）
+    bool hover_detail_enabled = true;      // 鼠标悬停时显示悬浮详情弹窗（可在设置中隐藏）
 
     // 屏幕额头读数条：默认隐藏；顶部居中的细横条，始终置顶
     bool overlay_enabled = false;

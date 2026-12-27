@@ -419,7 +419,8 @@ void TaskbarWindow::RecreateFont() {
 // 因此用光标位置与窗口矩形判断，悬停在整个读数区域内都触发详情
 void TaskbarWindow::UpdateHover() {
     const AppConfig& cfg = Config::Get();
-    if (!m_hwnd || !IsWindowVisible(m_hwnd) || !cfg.taskbar_enabled || cfg.detailLines.empty()) {
+    if (!m_hwnd || !IsWindowVisible(m_hwnd) || !cfg.taskbar_enabled ||
+        !cfg.hover_detail_enabled || cfg.detailLines.empty()) {
         g_hover.Hide();
         return;
     }
@@ -507,7 +508,8 @@ LRESULT TaskbarWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_RBUTTONUP:
-        if (g_main_hwnd) PostMessageW(g_main_hwnd, WM_SHOW_PANEL, 0, 0);
+        // 右键读数：弹出与托盘右键相同的菜单
+        if (g_main_hwnd) PostMessageW(g_main_hwnd, WM_SHOW_TRAYMENU, 0, 0);
         return 0;
 
     case WM_DISPLAYCHANGE:
@@ -600,7 +602,7 @@ LRESULT HoverWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
 
 void HoverWindow::Render(HWND anchor) {
     const AppConfig& cfg = Config::Get();
-    if (cfg.detailLines.empty() || !anchor) {
+    if (!cfg.hover_detail_enabled || cfg.detailLines.empty() || !anchor) {
         Hide();
         return;
     }
