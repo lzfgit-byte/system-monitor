@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 static AppConfig g_config;
 static std::wstring g_path;   // 当前生效的配置文件路径（空 = 用默认值）
@@ -35,6 +36,7 @@ static void EnsureDirForFile(const std::wstring& path) {
 }
 
 static void SaveTo(const std::wstring& path);   // 定义在 Save 之后
+static void ParseConfigFile();                  // 定义在 Load 之后
 
 // ---- INI 读取 ----
 
@@ -106,6 +108,11 @@ void Config::Load() {
     }
     if (g_path.empty()) g_path = AppDataDir() + L"\\config.ini";
 
+    ParseConfigFile();
+}
+
+// 从当前生效路径（ConfigPath()）解析全部配置项
+static void ParseConfigFile() {
     g_config.refresh_interval_ms = ReadInt(L"general", L"refresh_interval_ms", 1000);
     if (g_config.refresh_interval_ms < 200) g_config.refresh_interval_ms = 200;
     if (g_config.refresh_interval_ms > 10000) g_config.refresh_interval_ms = 10000;
@@ -230,8 +237,11 @@ void Config::Load() {
     if (g_config.overlay_bg_alpha_pct < 0) g_config.overlay_bg_alpha_pct = 0;
     if (g_config.overlay_bg_alpha_pct > 100) g_config.overlay_bg_alpha_pct = 100;
 
+    // 最近一次加载/保存的模式名（仅生效配置文件里有意义；模式文件里的会被覆盖）
+    g_config.activeMode = ReadString(L"general", L"active_mode", L"");
+
     // 旧格式或首次启动：立即回写新格式（完成迁移）
-    if (orderStr.empty()) Save();
+    if (orderStr.empty()) Config::Save();
 }
 
 void Config::Save() {
@@ -267,6 +277,8 @@ static void SaveTo(const std::wstring& path) {
         g_config.cpu_temp_sidecar ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"general", L"show_panel_on_start",
         g_config.show_panel_on_start ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(L"general", L"active_mode",
+        g_config.activeMode.c_str(), path.c_str());
     WritePrivateProfileStringW(L"llm", L"api_url",
         g_config.llm_api_url.c_str(), path.c_str());
 
@@ -342,6 +354,95 @@ void Config::ResetTaskbarItems() {
     SetDefaultSelection(g_config.itemSelected);
     g_config.itemLabels.assign(ITEM_COUNT, L"");
     g_config.detailLines = DefaultDetailTemplate();
+}
+
+// ============================================================
+// 配置模式（快照）
+// ============================================================
+
+std::wstring Config::ModesDir() {
+    std::wstring path = ConfigPath();
+    size_t pos = path.find_last_of(L'\\');
+    if (pos == std::wstring::npos) return L"modes";
+    return path.substr(0, pos) + L"\\modes";
+}
+
+// 模式名清洗：去掉路径非法字符与首尾空白，限长
+static std::wstring SanitizeModeName(const std::wstring& raw) {
+    std::wstring s;
+    s.reserve(raw.size());
+    for (wchar_t c : raw) {
+        if (c == L'\\' || c == L'/' || c == L':' || c == L'*' || c == L'?' ||
+            c == L'"' || c == L'<' || c == L'>' || c == L'|') {
+            c = L'_';
+        }
+        s.push_back(c);
+    }
+    size_t a = 0, b = s.size();
+    while (a < b && (s[a] == L' ' || s[a] == L'\t')) ++a;
+    while (b > a && (s[b - 1] == L' ' || s[b - 1] == L'\t')) --b;
+    s = s.substr(a, b - a);
+    if (s.size() > 64) s.resize(64);
+    return s;
+}
+
+static std::wstring ModePath(const std::wstring& name) {
+    return Config::ModesDir() + L"\\" + name + L".ini";
+}
+
+std::vector<std::wstring> Config::ListModes() {
+    std::vector<std::wstring> out;
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((ModesDir() + L"\\*.ini").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::wstring name = fd.cFileName;
+        size_t dot = name.find_last_of(L'.');
+        if (dot != std::wstring::npos) name = name.substr(0, dot);
+        if (!name.empty()) out.push_back(name);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+bool Config::SaveMode(const std::wstring& rawName) {
+    std::wstring name = SanitizeModeName(rawName);
+    if (name.empty()) return false;
+    CreateDirectoryW(ModesDir().c_str(), nullptr);
+    g_config.activeMode = name;
+    SaveTo(ModePath(name));   // 模式文件内 active_mode 记自己的名字
+    Config::Save();           // 生效配置同步记录当前模式
+    return true;
+}
+
+bool Config::SwitchMode(const std::wstring& rawName) {
+    std::wstring name = SanitizeModeName(rawName);
+    if (name.empty()) return false;
+    std::wstring path = ModePath(name);
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+
+    // 临时把读取路径指向模式文件，解析后恢复生效路径
+    std::wstring live = g_path;
+    g_path = path;
+    ParseConfigFile();
+    g_path = live;
+
+    g_config.activeMode = name;
+    Config::Save();   // 模式内容回写生效配置文件
+    return true;
+}
+
+bool Config::DeleteMode(const std::wstring& rawName) {
+    std::wstring name = SanitizeModeName(rawName);
+    if (name.empty()) return false;
+    if (!DeleteFileW(ModePath(name).c_str())) return false;
+    if (g_config.activeMode == name) {
+        g_config.activeMode.clear();
+        Config::Save();
+    }
+    return true;
 }
 
 // ---- 开机自启（注册表）----

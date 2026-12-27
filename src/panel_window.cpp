@@ -45,6 +45,10 @@ static constexpr int ID_BTN_EXIT = 141;
 static constexpr int ID_BTN_SETTINGS = 142;
 static constexpr int ID_BTN_HISTORY = 143;
 static constexpr int ID_MENU_SHOW = 150;
+static constexpr int ID_MENU_MODE_BASE = 160;   // 托盘"配置模式"子菜单项起始 ID
+
+// 托盘菜单构建时的模式列表快照（菜单项 ID → 此列表下标）
+static std::vector<std::wstring> g_trayModes;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 static constexpr int ROW_H = 24;        // 数据行高
@@ -492,6 +496,14 @@ void PanelWindow::RefreshValues() {
 void PanelWindow::OnCommand(int ctrlId) {
     AppConfig& cfg = Config::Get();
 
+    // 托盘"配置模式"子菜单项：切换为对应模式
+    if (ctrlId >= ID_MENU_MODE_BASE &&
+        ctrlId < ID_MENU_MODE_BASE + static_cast<int>(g_trayModes.size())) {
+        const std::wstring& name = g_trayModes[ctrlId - ID_MENU_MODE_BASE];
+        if (Config::SwitchMode(name)) OnModeSwitched();
+        return;
+    }
+
     switch (ctrlId) {
     case ID_BTN_SETTINGS:
         g_settings.Show(true);
@@ -549,6 +561,20 @@ void PanelWindow::OnTrayMessage(LPARAM lParam) {
     case WM_RBUTTONUP: {
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, ID_MENU_SHOW, L"显示面板");
+
+        // 配置模式子菜单：快速切换（当前模式打勾）；无模式时不显示
+        g_trayModes = Config::ListModes();
+        if (!g_trayModes.empty()) {
+            HMENU sub = CreatePopupMenu();
+            for (size_t i = 0; i < g_trayModes.size(); ++i) {
+                UINT flags = MF_STRING;
+                if (g_trayModes[i] == Config::Get().activeMode) flags |= MF_CHECKED;
+                AppendMenuW(sub, flags, ID_MENU_MODE_BASE + static_cast<int>(i),
+                    g_trayModes[i].c_str());
+            }
+            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), L"配置模式");
+        }
+
         AppendMenuW(menu, MF_STRING, ID_BTN_EXIT, L"退出");
 
         POINT pt{};

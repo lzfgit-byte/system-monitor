@@ -195,6 +195,15 @@ void OnExit() {
     PostQuitMessage(0);
 }
 
+// 模式切换后整体刷新：显隐/重绘读窗与额头条、字号重建、设置窗口同步
+void OnModeSwitched() {
+    OnConfigChanged();
+    if (g_taskbar.Hwnd()) g_taskbar.RecreateFont();
+    if (g_settings.Hwnd() && IsWindowVisible(g_settings.Hwnd())) {
+        g_settings.RefreshFromConfig();
+    }
+}
+
 // ============================================================
 // 入口
 // ============================================================

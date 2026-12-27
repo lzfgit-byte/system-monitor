@@ -45,6 +45,7 @@ private:
     void MoveItem(int row, int delta);
     void PositionOverlayGrid();          // 额头条网格按排序顺序摆放勾选/上下移按钮
     void MoveOverlayItem(int item, int delta);
+    void RefreshModeCombo();             // 重建模式下拉框列表并显示当前模式
 
     HWND m_hwnd = nullptr;
     HINSTANCE m_inst = nullptr;
@@ -56,6 +57,7 @@ private:
 
     HWND m_chkEnable = nullptr;
     HWND m_chkOverEnable = nullptr;  // 额头读数条开关
+    HWND m_cboMode = nullptr;        // 配置模式下拉框（可选择切换、输入新名保存）
     HWND m_editFont = nullptr;
     HWND m_editPath = nullptr;   // 当前生效的配置文件路径（只读显示）
     HWND m_editLlm = nullptr;    // LLM 服务地址（可编辑）
@@ -68,6 +70,7 @@ private:
     HWND m_lblHint1 = nullptr;
     HWND m_lblHint2 = nullptr;
     HWND m_lblOvHint = nullptr;   // 额头条说明灰字
+    HWND m_lblModeHint = nullptr; // 配置模式说明灰字
     HWND m_editDetail = nullptr;
 };
 

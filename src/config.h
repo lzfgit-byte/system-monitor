@@ -27,6 +27,9 @@ struct AppConfig {
     std::vector<uint8_t> overlay_selected;   // 勾选显示的项目（按规范项索引）
     std::vector<int> overlay_order;          // 显示顺序（规范项索引，可排序）
     int overlay_bg_alpha_pct = 70;           // 背景不透明度 0-100（0 全透明、100 不透明）
+
+    // 配置模式：最近一次加载/保存的模式名（空 = 未使用模式）
+    std::wstring activeMode;
 };
 
 namespace Config {
@@ -45,6 +48,15 @@ void SetPath(const std::wstring& path);
 
 // 恢复任务栏显示默认值：顺序、勾选、标题、悬浮模板
 void ResetTaskbarItems();
+
+// ---- 配置模式（快照）----
+// 模式文件保存在配置文件同级目录的 modes 子文件夹下（<名称>.ini），
+// 每个模式是配置的一份完整快照；切换模式 = 把模式文件加载为当前配置。
+std::wstring ModesDir();                   // 模式目录路径
+std::vector<std::wstring> ListModes();     // 模式名列表（排序）
+bool SaveMode(const std::wstring& name);   // 当前配置保存为模式（同名覆盖）
+bool SwitchMode(const std::wstring& name); // 加载模式为当前配置并回写生效文件
+bool DeleteMode(const std::wstring& name); // 删除模式文件
 
 // 开机自启：写/删 HKCU\...\Run 注册表值
 void SetAutostart(bool enabled);

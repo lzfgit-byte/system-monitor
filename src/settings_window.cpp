@@ -32,26 +32,30 @@ static constexpr int ID_OVER_CHK_BASE = 320;  // 额头项目勾选框：ID_OVER
 static constexpr int ID_OVER_ALPHA = 316;     // 额头背景不透明度编辑框
 static constexpr int ID_OVER_UP_BASE = 340;   // 额头上移按钮：ID_OVER_UP_BASE + 规范项索引
 static constexpr int ID_OVER_DOWN_BASE = 360; // 额头下移按钮：ID_OVER_DOWN_BASE + 规范项索引
+static constexpr int ID_MODE_COMBO = 317;     // 配置模式下拉框
+static constexpr int ID_MODE_SAVE = 318;      // 保存为模式按钮
+static constexpr int ID_MODE_DEL = 319;       // 删除模式按钮
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
 // 项目行双列排布（每列 ROWS_PER_COL 行），窗口加宽压矮
 static constexpr int CLIENT_W = 720;
-static constexpr int CLIENT_H = 800;
+static constexpr int CLIENT_H = 830;
 static constexpr int X = 16;
 static constexpr int COL2_X = 370;          // 第二列起点
 static constexpr int ROW_H = 26;
-static constexpr int FIRST_ROW_Y = 64;
+static constexpr int MODE_ROW_Y = 14;       // 配置模式行（新增，置顶）
+static constexpr int FIRST_ROW_Y = 94;
 static constexpr int ROWS_PER_COL = (ITEM_COUNT + 1) / 2;
 static constexpr int ODD_Y = FIRST_ROW_Y + ROWS_PER_COL * ROW_H + 6;
-static constexpr int OV_CAP_Y = 356;        // 额头读数条说明
-static constexpr int OV_HINT_Y = 376;       // 额头说明灰字行
-static constexpr int OV_GRID_Y = 400;       // 额头项目网格起点（4 列 × 5 行，按排序摆放）
+static constexpr int OV_CAP_Y = 386;        // 额头读数条说明
+static constexpr int OV_HINT_Y = 406;       // 额头说明灰字行
+static constexpr int OV_GRID_Y = 430;       // 额头项目网格起点（4 列 × 5 行，按排序摆放）
 static constexpr int OV_ROW_H = 24;
-static constexpr int DETAIL_CAP_Y = 520;
-static constexpr int DETAIL_EDIT_Y = 584;
-static constexpr int LLM_ROW_Y = 690;
-static constexpr int PATH_ROW_Y = 722;
-static constexpr int BTN_Y = 756;
+static constexpr int DETAIL_CAP_Y = 550;
+static constexpr int DETAIL_EDIT_Y = 614;
+static constexpr int LLM_ROW_Y = 720;
+static constexpr int PATH_ROW_Y = 752;
+static constexpr int BTN_Y = 786;
 
 #define S(v) MulDiv((v), m_scalePct, 100)
 
@@ -143,22 +147,55 @@ void SettingsWindow::CreateFonts() {
 // ============================================================
 
 void SettingsWindow::CreateControls() {
+    // 配置模式行：下拉框（选择即切换；输入新名称后保存即新建/覆盖）+ 保存/删除
+    HWND modeLbl = CreateWindowW(L"STATIC", L"配置模式:",
+        WS_CHILD | WS_VISIBLE, S(X), S(MODE_ROW_Y + 3), S(64), S(20),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(modeLbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_cboMode = CreateWindowW(L"COMBOBOX", L"",
+        WS_CHILD | WS_VISIBLE | CBS_DROPDOWN | WS_VSCROLL,
+        S(X + 68), S(MODE_ROW_Y), S(220), S(24),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_MODE_COMBO)),
+        m_inst, nullptr);
+    SendMessageW(m_cboMode, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    HWND modeSave = CreateWindowW(L"BUTTON", L"保存为模式",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        S(X + 296), S(MODE_ROW_Y - 1), S(92), S(26),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_MODE_SAVE)),
+        m_inst, nullptr);
+    SendMessageW(modeSave, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    HWND modeDel = CreateWindowW(L"BUTTON", L"删除模式",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        S(X + 394), S(MODE_ROW_Y - 1), S(76), S(26),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_MODE_DEL)),
+        m_inst, nullptr);
+    SendMessageW(modeDel, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
+
+    m_lblModeHint = CreateWindowW(L"STATIC",
+        L"选择即切换；输入新名称后保存",
+        WS_CHILD | WS_VISIBLE, S(X + 478), S(MODE_ROW_Y + 4), S(226), S(16),
+        m_hwnd, nullptr, m_inst, nullptr);
+    SendMessageW(m_lblModeHint, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
+
     // 显示开关 + 字号
     m_chkEnable = CreateWindowW(L"BUTTON", L"在任务栏显示读数窗口",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        S(X), S(14), S(220), S(22),
+        S(X), S(44), S(220), S(22),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_ENABLE)),
         m_inst, nullptr);
     SendMessageW(m_chkEnable, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
     HWND fontLbl = CreateWindowW(L"STATIC", L"字号:",
-        WS_CHILD | WS_VISIBLE, S(252), S(16), S(44), S(20),
+        WS_CHILD | WS_VISIBLE, S(252), S(46), S(44), S(20),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(fontLbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
     m_editFont = CreateWindowW(L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL,
-        S(300), S(12), S(52), S(24),
+        S(300), S(42), S(52), S(24),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_FONT)),
         m_inst, nullptr);
     SendMessageW(m_editFont, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
@@ -166,7 +203,7 @@ void SettingsWindow::CreateControls() {
     // 额头读数条开关（默认隐藏）
     m_chkOverEnable = CreateWindowW(L"BUTTON", L"屏幕额头读数条（置顶显示）",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        S(380), S(14), S(240), S(22),
+        S(380), S(44), S(240), S(22),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_OVER_ENABLE)),
         m_inst, nullptr);
     SendMessageW(m_chkOverEnable, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
@@ -182,7 +219,7 @@ void SettingsWindow::CreateControls() {
         int colX = (col == 0) ? X : COL2_X;
         for (const auto& c : kCaptions) {
             HWND h = CreateWindowW(L"STATIC", c.text,
-                WS_CHILD | WS_VISIBLE, S(colX + c.dx), S(44), S(c.w), S(16),
+                WS_CHILD | WS_VISIBLE, S(colX + c.dx), S(74), S(c.w), S(16),
                 m_hwnd, nullptr, m_inst, nullptr);
             SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
         }
@@ -386,6 +423,8 @@ void SettingsWindow::RefreshFromConfig() {
     const AppConfig& cfg = Config::Get();
     m_syncing = true;
 
+    RefreshModeCombo();
+
     SendMessageW(m_chkEnable, BM_SETCHECK, cfg.taskbar_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
 
     SendMessageW(m_chkOverEnable, BM_SETCHECK, cfg.overlay_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -473,8 +512,76 @@ void SettingsWindow::MoveOverlayItem(int item, int delta) {
     if (cfg.overlay_enabled) g_overlay.Refresh();
 }
 
+// 空名称保存时自动编号：找第一个未被占用的"模式N"
+static std::wstring AutoModeName() {
+    std::vector<std::wstring> modes = Config::ListModes();
+    for (int i = 1; ; ++i) {
+        std::wstring cand = L"模式" + std::to_wstring(i);
+        bool used = false;
+        for (const auto& m : modes) {
+            if (m == cand) { used = true; break; }
+        }
+        if (!used) return cand;
+    }
+}
+
+// 重建模式下拉框：列出全部模式文件；编辑框显示当前模式名（在列表中则选中）
+void SettingsWindow::RefreshModeCombo() {
+    // CB_SETCURSEL 等可能触发 CBN_SELCHANGE 通知，用同步标志屏蔽级联
+    bool wasSyncing = m_syncing;
+    m_syncing = true;
+    SendMessageW(m_cboMode, CB_RESETCONTENT, 0, 0);
+    std::vector<std::wstring> modes = Config::ListModes();
+    for (const auto& m : modes) {
+        SendMessageW(m_cboMode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(m.c_str()));
+    }
+    const std::wstring& active = Config::Get().activeMode;
+    int sel = -1;
+    for (size_t i = 0; i < modes.size(); ++i) {
+        if (modes[i] == active) { sel = static_cast<int>(i); break; }
+    }
+    if (sel >= 0) {
+        SendMessageW(m_cboMode, CB_SETCURSEL, sel, 0);
+    } else {
+        SetWindowTextW(m_cboMode, active.c_str());
+    }
+    m_syncing = wasSyncing;
+}
+
 void SettingsWindow::OnCommand(int ctrlId, int notify) {
     AppConfig& cfg = Config::Get();
+
+    // 配置模式：下拉框选择即切换
+    if (ctrlId == ID_MODE_COMBO && notify == CBN_SELCHANGE && !m_syncing) {
+        wchar_t buf[128] = {};
+        GetWindowTextW(m_cboMode, buf, 128);
+        if (Config::SwitchMode(buf)) OnModeSwitched();
+        return;
+    }
+
+    // 当前配置保存为模式（同名覆盖；名称为空时自动编号）
+    if (ctrlId == ID_MODE_SAVE) {
+        wchar_t buf[128] = {};
+        GetWindowTextW(m_cboMode, buf, 128);
+        std::wstring name = buf;
+        size_t a = 0, b = name.size();
+        while (a < b && (name[a] == L' ' || name[a] == L'\t')) ++a;
+        while (b > a && (name[b - 1] == L' ' || name[b - 1] == L'\t')) --b;
+        name = name.substr(a, b - a);
+        if (name.empty()) name = AutoModeName();
+        Config::SaveMode(name);
+        RefreshModeCombo();
+        return;
+    }
+
+    // 删除与下拉框文本同名的模式
+    if (ctrlId == ID_MODE_DEL) {
+        wchar_t buf[128] = {};
+        GetWindowTextW(m_cboMode, buf, 128);
+        Config::DeleteMode(buf);
+        RefreshModeCombo();
+        return;
+    }
 
     if (ctrlId == ID_ENABLE) {
         cfg.taskbar_enabled = (SendMessageW(m_chkEnable, BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -685,7 +792,8 @@ LRESULT SettingsWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         HWND ctrl = reinterpret_cast<HWND>(lp);
         if (ctrl == m_lblOdd) {
             SetTextColor(dc, RGB(210, 30, 30));   // 奇数提示红字
-        } else if (ctrl == m_lblHint1 || ctrl == m_lblHint2 || ctrl == m_lblOvHint) {
+        } else if (ctrl == m_lblHint1 || ctrl == m_lblHint2 ||
+                   ctrl == m_lblOvHint || ctrl == m_lblModeHint) {
             SetTextColor(dc, RGB(120, 120, 120)); // 说明灰字
         } else {
             SetTextColor(dc, RGB(0, 0, 0));

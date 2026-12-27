@@ -131,6 +131,7 @@ extern HWND g_main_hwnd;             // 主窗口（面板），用于发送更�
 
 // ---- 全局回调（main.cpp 实现）----
 void OnConfigChanged();      // 配置变化：重启定时器、显隐任务栏窗口
+void OnModeSwitched();       // 配置模式切换后：整体刷新（字体/显隐/设置界面同步）
 void OnExit();               // 退出程序
 void UpdateTrayTooltip();    // 更新托盘图标提示文本
 
