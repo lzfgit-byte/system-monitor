@@ -227,9 +227,15 @@ SuperIO 芯片的 IO 端口。二者都需要 Ring0 驱动权限（管理员）�
   + ": " + 带单位数值；列宽取两行中较宽者以保证纵向对齐；
   勾选项为奇数时末位多余一项不显示（与设置窗口红字提示呼应）；
 - **Z 序维护**：点击任务栏会让 Explorer 把任务栏拉回置顶带最上层，压住读窗。
-  恢复必须 `HWND_NOTOPMOST → HWND_TOPMOST` 两步（已是置顶的窗口再设 TOPMOST
-  不会重排）；用 `SetWinEventHook(EVENT_OBJECT_REORDER)` 事件驱动立即恢复，
-  500 ms 防抖 + 自身操作标志防自激循环，2 秒定时器兜底；
+  用 `SetWinEventHook(EVENT_OBJECT_REORDER)` 事件驱动 + 500 ms 防抖 + 自身操作
+  标志防自激，2 秒定时器兜底；但恢复前先用 `EnumWindows` 比较读窗与任务栏的
+  Z 序索引（自顶向下枚举，索引小者靠上）**确认确实被压住才处理**——其它软件
+  关闭、点击任务栏都会触发大量重排事件，无条件恢复会造成任务栏图标闪烁。
+  Win11 实测：已置顶窗口直接再设一次 `HWND_TOPMOST` 即可回到置顶带顶部，
+  无需 `NOTOPMOST → TOPMOST` 两步切换（那个来回切换把读窗摘下置顶带再装回，
+  反复暴露/重绘下方任务栏区域，正是闪烁来源）；仅在个别环境下单设 TOPMOST
+  不生效时才退回两步兜底。注意 `WindowFromPoint` 对 colorkey 透明像素会穿透
+  读窗返回后面的任务栏，不能用它判断遮挡，只能比 Z 序索引；
 - 左键点击读窗打开面板。
 
 ### 6.3 悬浮详情窗口（HoverWindow）
@@ -402,6 +408,13 @@ iscc 编译 `setup.iss`，产出 `dist\Monitor-Setup-<版本>.exe`。
     （面板 `WS_EX_TOPMOST` 位被置上）；脚本抬层级后必须还原。
     常量易混：`-1` 是 `HWND_TOPMOST`、`0` 才是 `HWND_TOP`、`-2` 是
     `HWND_NOTOPMOST`——用 `-1` 抬完忘记还原即此坑（已踩两次）。
+16. **任务栏图标闪烁**：读窗"重申置顶"原本无条件做 `NOTOPMOST → TOPMOST`
+    两步切换，而 `EVENT_OBJECT_REORDER` 在其它软件关闭、点击任务栏时大量触发，
+    每次切换都把读窗摘下置顶带再装回，反复暴露/重绘读窗下方的任务栏区域 →
+    图标闪烁。修复：先用 `EnumWindows` Z 序索引确认真被任务栏压住才处理，
+    且 Win11 下单设一次 `HWND_TOPMOST` 即可回到置顶带顶部、无需两步切换
+    （见 §6.2）。另：`WindowFromPoint` 对 colorkey 透明像素穿透，判断遮挡
+    不能靠它，只能比 Z 序索引。
 
 ## 10. 验证方法
 

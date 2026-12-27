@@ -27,7 +27,7 @@ public:
     void Show(bool show);
     void Refresh();               // 数据更新后重绘（并重新计算宽度）
     void RepositionIfNeeded();    // 定时检测任务栏几何变化
-    void ReassertTopmost();       // 强制回到置顶带最上层（NOTOPMOST→TOPMOST）
+    void ReassertTopmost();       // 被任务栏压住时抬回置顶带顶部（仅在必要时）
     void RecreateFont();          // 字号变更后重建字体并重排
     void UpdateHover();           // 定时检测鼠标是否悬停在读数上，控制详情窗口
     HWND Hwnd() const { return m_hwnd; }
@@ -48,6 +48,7 @@ private:
     void OnPaint();
     void BuildGrid();
     void CreateFontIfNeed();
+    bool IsCoveredByTaskbar() const;  // Z 序判断读窗是否被任务栏压在下面
 
     HWND m_hwnd = nullptr;
     HINSTANCE m_inst = nullptr;

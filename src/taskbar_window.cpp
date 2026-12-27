@@ -272,15 +272,54 @@ void TaskbarWindow::EnsureTaskbar() {
     }
 }
 
+// Z 序探测：EnumWindows 自顶向下枚举顶层窗口（索引越小越靠上），比较读窗与
+// 任务栏的索引即可判断读窗是否被任务栏压在下面。注意不能用 WindowFromPoint：
+// 色键透明像素会让它穿透读窗返回后面的任务栏（实测），Z 序比较才可靠。
+struct ZOrderProbe {
+    HWND self = nullptr;
+    HWND taskbar = nullptr;
+    int selfIdx = -1;
+    int tbIdx = -1;
+    int pos = 0;
+};
+
+static BOOL CALLBACK ZOrderProbeProc(HWND h, LPARAM lp) {
+    auto* p = reinterpret_cast<ZOrderProbe*>(lp);
+    if (h == p->self) p->selfIdx = p->pos;
+    if (h == p->taskbar) p->tbIdx = p->pos;
+    ++p->pos;
+    return TRUE;
+}
+
+bool TaskbarWindow::IsCoveredByTaskbar() const {
+    HWND tb = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!m_hwnd || !tb) return false;
+    ZOrderProbe p;
+    p.self = m_hwnd;
+    p.taskbar = tb;
+    EnumWindows(ZOrderProbeProc, reinterpret_cast<LPARAM>(&p));
+    return p.tbIdx >= 0 && p.selfIdx >= 0 && p.tbIdx < p.selfIdx;
+}
+
 void TaskbarWindow::ReassertTopmost() {
     if (!m_hwnd) return;
-    // 已是置顶的窗口再设 HWND_TOPMOST 不会回到最上层，
-    // 必须先 NOTOPMOST 再 TOPMOST 强制插回置顶带顶部
+    // 只在确实被任务栏压住时才处理。其它软件关闭、点击任务栏都会触发大量
+    // 重排事件；旧实现无条件 NOTOPMOST→TOPMOST 来回切换，每次切换都把读窗
+    // 从置顶带摘下再装回，反复暴露/重绘读窗下方的任务栏区域，造成图标闪烁。
+    if (!IsCoveredByTaskbar()) return;
+
     g_inReassert = true;
-    SetWindowPos(m_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    // Win11 实测：已置顶窗口直接再设一次 TOPMOST 即可回到置顶带顶部，
+    // 无需先 NOTOPMOST（那个来回切换才是闪烁来源）
     SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    // 兜底：个别环境下仅设 TOPMOST 不生效时，才退回 NOTOPMOST→TOPMOST
+    if (IsCoveredByTaskbar()) {
+        SetWindowPos(m_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     g_lastReassert = GetTickCount();
     g_inReassert = false;
 }
