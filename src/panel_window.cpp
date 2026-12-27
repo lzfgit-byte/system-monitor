@@ -113,10 +113,11 @@ bool PanelWindow::Create(HINSTANCE hInst) {
 
     RECT rc{ 0, 0, m_clientW, S(CLIENT_H) };
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    AdjustWindowRectEx(&rc, style, FALSE, WS_EX_COMPOSITED);
+    // 不用 WS_EX_COMPOSITED：Win11 下合成样式会让子控件（按钮）残留重影
+    AdjustWindowRectEx(&rc, style, FALSE, 0);
 
     m_hwnd = CreateWindowExW(
-        WS_EX_COMPOSITED,
+        0,
         L"MonitorPanelWindow", AppDisplayName(),
         style,
         CW_USEDEFAULT, CW_USEDEFAULT,
@@ -278,7 +279,7 @@ void PanelWindow::CreateControls() {
 
     m_btnClose = CreateWindowW(L"BUTTON", L"隐藏到托盘",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        m_clientW - rightPad - S(84) - S(6), btnY, S(84), S(28),
+        m_clientW - rightPad - S(84) - S(6) - S(84), btnY, S(84), S(28),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_CLOSE)),
         m_inst, nullptr);
     SendMessageW(m_btnClose, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
@@ -633,6 +634,12 @@ void PanelWindow::OnTrayMessage(LPARAM lParam) {
     }
 }
 
+// 矩形 a 是否完全落在矩形 b 内
+static bool RectInsideRect(const RECT& a, const RECT& b) {
+    return a.left >= b.left && a.top >= b.top &&
+        a.right <= b.right && a.bottom <= b.bottom;
+}
+
 // ============================================================
 // 窗口过程
 // ============================================================
@@ -668,6 +675,17 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SHOW_PANEL:
         Show(true);
         return 0;
+
+    case WM_ERASEBKGND: {
+        // 曲线区由 WM_PAINT 整体填白：跳过擦除避免每秒刷新闪烁；
+        // 其余区域走默认擦除（子控件文字刷新需要底色）
+        RECT up{};
+        GetUpdateRect(m_hwnd, &up, FALSE);
+        if (RectInsideRect(up, m_cpuGraphRect) || RectInsideRect(up, m_netGraphRect)) {
+            return 1;
+        }
+        return DefWindowProcW(m_hwnd, WM_ERASEBKGND, wp, lp);
+    }
 
     case WM_TRAYICON:
         OnTrayMessage(lp);
