@@ -6,35 +6,7 @@
 
 MonitorData g_data;
 CRITICAL_SECTION g_data_cs;
-HistoryGraph g_history;
 HWND g_main_hwnd = nullptr;
-
-// ============================================================
-// HistoryGraph
-// ============================================================
-
-void HistoryGraph::Push(int cpuUsage, uint64_t downBps, uint64_t upBps) {
-    cpu[head] = static_cast<float>(cpuUsage);
-    down_kbps[head] = static_cast<float>(downBps / 1024.0);
-    up_kbps[head] = static_cast<float>(upBps / 1024.0);
-    head = (head + 1) % CAPACITY;
-    if (count < CAPACITY) ++count;
-}
-
-float HistoryGraph::GetCpu(int i) const {
-    int start = (count == CAPACITY) ? head : 0;
-    return cpu[(start + i) % CAPACITY];
-}
-
-float HistoryGraph::GetDown(int i) const {
-    int start = (count == CAPACITY) ? head : 0;
-    return down_kbps[(start + i) % CAPACITY];
-}
-
-float HistoryGraph::GetUp(int i) const {
-    int start = (count == CAPACITY) ? head : 0;
-    return up_kbps[(start + i) % CAPACITY];
-}
 
 // ============================================================
 // 工具函数

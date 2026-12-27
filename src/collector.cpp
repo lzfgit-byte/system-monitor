@@ -105,8 +105,6 @@ void Collector::CollectAll() {
     g_data = d;
     LeaveCriticalSection(&g_data_cs);
 
-    g_history.Push(d.cpu_usage, d.net_down_bps, d.net_up_bps);
-
     if (g_main_hwnd) {
         PostMessageW(g_main_hwnd, WM_DATA_UPDATED, 0, 0);
     }

@@ -124,29 +124,9 @@ std::wstring TaskItemValue(int item, const MonitorData& d);  // 带单位的值�
 std::wstring ExpandTemplate(const std::wstring& tpl, const MonitorData& d);  // 展开 $占位符
 const std::vector<std::wstring>& DefaultDetailTemplate();    // 悬浮详情默认模板
 
-// ---- 历史样本（面板曲线用，环形缓冲）----
-struct HistoryGraph {
-    static constexpr int CAPACITY = 120;   // 1 秒间隔下保存 2 分钟
-
-    float cpu[CAPACITY] = {};
-    float down_kbps[CAPACITY] = {};
-    float up_kbps[CAPACITY] = {};
-
-    int count = 0;   // 有效样本数
-    int head = 0;    // 下一个写入位置
-
-    void Push(int cpuUsage, uint64_t downBps, uint64_t upBps);
-
-    // 读取第 i 个最旧的样本（0 <= i < count）
-    float GetCpu(int i) const;
-    float GetDown(int i) const;
-    float GetUp(int i) const;
-};
-
 // ---- 全局状态 ----
 extern MonitorData g_data;
-extern CRITICAL_SECTION g_data_cs;   // 同时保护 g_data 与 g_history
-extern HistoryGraph g_history;
+extern CRITICAL_SECTION g_data_cs;   // 保护 g_data
 extern HWND g_main_hwnd;             // 主窗口（面板），用于发送更新消息
 
 // ---- 全局回调（main.cpp 实现）----

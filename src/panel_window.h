@@ -2,9 +2,8 @@
 // ============================================================
 // 桌面面板窗口
 //
-// 上半部分：实时数据（CPU/内存/网速/磁盘/GPU/温度）
-// 中部：CPU 与网速历史曲线（最近 2 分钟）
-// 下半部分：设置（任务栏显示项、开机自启、刷新间隔）
+// 上半部分：实时数据，按 CPU/GPU/磁盘/LLM/其他 分组（组标题行 + 三列网格）
+// 下半部分：设置（开机自启、刷新间隔、任务栏设置/历史统计按钮）
 // 关闭按钮隐藏到托盘，退出按钮结束程序。
 // ============================================================
 
@@ -27,7 +26,6 @@ private:
     static LRESULT CALLBACK WndProcThunk(HWND, UINT, WPARAM, LPARAM);
     LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam);
 
-    void DrawGraphs(HDC dc);
     void OnCommand(int ctrlId);
     void OnTrayMessage(LPARAM lParam);
     void ApplyConfigToControls();
@@ -41,14 +39,13 @@ private:
 
     // 三列数据网格布局（创建时按字体实测宽度计算，绝对像素）
     int m_clientW = 0;             // 客户区宽度
+    int m_clientH = 0;             // 客户区高度（按分组行数累加）
     int m_labelW = 0;              // 标签列宽（三列共用）
     int m_valW[3] = {};            // 每列数值宽（按最坏值文本实测）
     int m_colX[3] = {};            // 每列起点 X
-    int m_graphW = 0;              // 曲线区宽度
 
     HFONT m_fontLabel = nullptr;   // 标签字体
     HFONT m_fontValue = nullptr;   // 数值字体
-    HFONT m_fontCaption = nullptr; // 曲线说明字体
 
     // 设置控件
     HWND m_chkAutostart = nullptr;
@@ -57,10 +54,6 @@ private:
     HWND m_btnHistory = nullptr;  // 打开历史统计窗口
     HWND m_btnClose = nullptr;
     HWND m_btnExit = nullptr;
-
-    // 曲线区域
-    RECT m_cpuGraphRect = {};
-    RECT m_netGraphRect = {};
 };
 
 extern PanelWindow g_panel;

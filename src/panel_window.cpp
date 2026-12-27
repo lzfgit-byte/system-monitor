@@ -45,45 +45,68 @@ static constexpr int ID_BTN_HISTORY = 143;
 static constexpr int ID_MENU_SHOW = 150;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
-static constexpr int CLIENT_H = 490;   // 8 行 × 3 列数据网格 + 曲线 + 基础设置
-static constexpr int ROW_H = 24;
+static constexpr int ROW_H = 24;        // 数据行高
+static constexpr int HEADER_H = 24;     // 分组标题行高
+static constexpr int GROUP_GAP = 6;     // 组与组之间的间距
 static constexpr int FIRST_ROW_Y = 14;
-static constexpr int COLS = 3;         // 一行三列
-static constexpr int GRAPH_H = 70;
+static constexpr int COLS = 3;          // 一行三列
 
-// ---- 数据行：标签与数值控件 ID（行优先排列，每行 3 列）----
-static const wchar_t* const kRowLabels[23] = {
-    L"CPU 使用率", L"CPU 功率", L"CPU 风扇",
-    L"CPU 温度", L"内存", L"下载",
-    L"上传", L"磁盘占用", L"GPU 使用率",
-    L"GPU 功率", L"GPU 风扇", L"GPU 显存",
-    L"GPU 温度", L"生成速度", L"预填充速度",
-    L"生成状态", L"累计运行时长", L"磁盘读总量",
-    L"磁盘写总量", L"CPU 能量消耗", L"GPU 能量消耗",
-    L"累计输入 Token", L"累计输出 Token"
+// ---- 数据项定义（按 CPU/GPU/磁盘/LLM/其他 分组）----
+struct ItemDef {
+    const wchar_t* label;      // 行标签
+    int valueId;               // 数值控件 ID
+    const wchar_t* measure;    // 宽度测量用最坏值文本（保证数值变化不裁切）
 };
-static const int kValueIds[23] = {
-    ID_VAL_CPU, ID_VAL_CPU_POWER, ID_VAL_CPU_FAN,
-    ID_VAL_CPU_TEMP, ID_VAL_MEM, ID_VAL_DOWN,
-    ID_VAL_UP, ID_VAL_DISK_USE, ID_VAL_GPU_USE,
-    ID_VAL_GPU_POWER, ID_VAL_GPU_FAN, ID_VAL_VRAM,
-    ID_VAL_GPU_TEMP, ID_VAL_TOKS, ID_VAL_PREFILL,
-    ID_VAL_STATE, ID_VAL_UPTIME, ID_VAL_DISK_READ_TOTAL,
-    ID_VAL_DISK_WRITE_TOTAL, ID_VAL_CPU_ENERGY, ID_VAL_GPU_ENERGY,
-    ID_VAL_TOKIN, ID_VAL_TOKOUT
+struct GroupDef {
+    const wchar_t* header;     // 分组标题
+    COLORREF color;            // 标题颜色（与该组数值主色一致）
+    const ItemDef* items;
+    int count;
 };
 
-// 宽度测量用的最坏值文本：保证数值变化时不会被裁切
-static const wchar_t* const kMeasureTexts[23] = {
-    L"100 %", L"9999.9 W", L"99999 RPM",
-    L"999 ℃", L"100 %   (128.0 GB / 128.0 GB)", L"9999.99 MB/s",
-    L"9999.99 MB/s", L"100 %   (读 999.9 MB/s / 写 999.9 MB/s)", L"100 %",
-    L"9999.9 W", L"99999 RPM", L"100 %   (128.0 GB / 128.0 GB)",
-    L"999 ℃", L"99999.9 tok/s", L"99999.9 tok/s",
-    L"状态未知", L"99999 天 23 小时", L"999999 GB",
-    L"9999 GB", L"9999.99 Wh", L"9999.99 Wh",
-    L"9999.99 亿", L"9999.99 亿"
+static const ItemDef kCpuItems[] = {
+    { L"CPU 使用率", ID_VAL_CPU, L"100 %" },
+    { L"CPU 功率", ID_VAL_CPU_POWER, L"9999.9 W" },
+    { L"CPU 风扇", ID_VAL_CPU_FAN, L"99999 RPM" },
+    { L"CPU 温度", ID_VAL_CPU_TEMP, L"999 ℃" },
+    { L"CPU 能量消耗", ID_VAL_CPU_ENERGY, L"9999.99 Wh" },
 };
+static const ItemDef kGpuItems[] = {
+    { L"GPU 使用率", ID_VAL_GPU_USE, L"100 %" },
+    { L"GPU 功率", ID_VAL_GPU_POWER, L"9999.9 W" },
+    { L"GPU 风扇", ID_VAL_GPU_FAN, L"99999 RPM" },
+    { L"GPU 显存", ID_VAL_VRAM, L"100 %   (128.0 GB / 128.0 GB)" },
+    { L"GPU 温度", ID_VAL_GPU_TEMP, L"999 ℃" },
+    { L"GPU 能量消耗", ID_VAL_GPU_ENERGY, L"9999.99 Wh" },
+};
+static const ItemDef kDiskItems[] = {
+    { L"磁盘占用", ID_VAL_DISK_USE, L"100 %   (读 999.9 MB/s / 写 999.9 MB/s)" },
+    { L"磁盘读总量", ID_VAL_DISK_READ_TOTAL, L"999999 GB" },
+    { L"磁盘写总量", ID_VAL_DISK_WRITE_TOTAL, L"9999 GB" },
+};
+static const ItemDef kLlmItems[] = {
+    { L"生成速度", ID_VAL_TOKS, L"99999.9 tok/s" },
+    { L"预填充速度", ID_VAL_PREFILL, L"99999.9 tok/s" },
+    { L"生成状态", ID_VAL_STATE, L"状态未知" },
+    { L"累计输入 Token", ID_VAL_TOKIN, L"9999.99 亿" },
+    { L"累计输出 Token", ID_VAL_TOKOUT, L"9999.99 亿" },
+};
+static const ItemDef kOtherItems[] = {
+    { L"内存", ID_VAL_MEM, L"100 %   (128.0 GB / 128.0 GB)" },
+    { L"下载", ID_VAL_DOWN, L"9999.99 MB/s" },
+    { L"上传", ID_VAL_UP, L"9999.99 MB/s" },
+    { L"累计运行时长", ID_VAL_UPTIME, L"99999 天 23 小时" },
+};
+
+static const GroupDef kGroups[] = {
+    { L"CPU 相关", RGB(200, 120, 0), kCpuItems, 5 },
+    { L"GPU 相关", RGB(0, 130, 130), kGpuItems, 6 },
+    { L"磁盘相关", RGB(60, 60, 60), kDiskItems, 3 },
+    { L"LLM 相关", RGB(140, 80, 180), kLlmItems, 5 },
+    { L"其他", RGB(90, 90, 90), kOtherItems, 4 },
+};
+static constexpr int GROUP_COUNT = 5;
+static constexpr int ID_HEADER_BASE = 170;   // 分组标题控件 ID 起点
 
 // 刷新间隔选项（毫秒）
 static constexpr int kIntervalOptions[4] = { 500, 1000, 2000, 5000 };
@@ -122,7 +145,7 @@ bool PanelWindow::Create(HINSTANCE hInst) {
     CreateFonts();
     MeasureLayout();
 
-    RECT rc{ 0, 0, m_clientW, S(CLIENT_H) };
+    RECT rc{ 0, 0, m_clientW, m_clientH };
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     // 不用 WS_EX_COMPOSITED：Win11 下合成样式会让子控件（按钮）残留重影
     AdjustWindowRectEx(&rc, style, FALSE, 0);
@@ -181,11 +204,6 @@ void PanelWindow::CreateFonts() {
         -MulDiv(9, dpi, 72), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_fontCaption = CreateFontW(
-        -MulDiv(8, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 }
 
 // ============================================================
@@ -195,51 +213,50 @@ void PanelWindow::CreateFonts() {
 void PanelWindow::CreateControls() {
     const int leftPad = S(16);
 
-    // 数据网格：一行三列；列 X、标签宽、数值宽在 MeasureLayout 中实测
-    for (int i = 0; i < 23; ++i) {
-        int r = i / COLS;
-        int c = i % COLS;
-        int y = S(FIRST_ROW_Y + r * ROW_H);
-        int x = m_colX[c];
+    // 数据网格：按 CPU/GPU/磁盘/LLM/其他 分组，每组一个标题行，
+    // 组内项目按行优先三列排布
+    int y = S(FIRST_ROW_Y);
+    for (int g = 0; g < GROUP_COUNT; ++g) {
+        const GroupDef& grp = kGroups[g];
 
-        HWND lbl = CreateWindowW(L"STATIC", kRowLabels[i],
-            WS_CHILD | WS_VISIBLE, x, y, m_labelW, S(ROW_H),
-            m_hwnd, nullptr, m_inst, nullptr);
-        SendMessageW(lbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
-
-        HWND val = CreateWindowW(L"STATIC", L"--",
-            WS_CHILD | WS_VISIBLE, x + m_labelW + S(8), y, m_valW[c], S(ROW_H),
-            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kValueIds[i])),
+        HWND hdr = CreateWindowW(L"STATIC", grp.header,
+            WS_CHILD | WS_VISIBLE, leftPad, y, m_clientW - leftPad * 2, S(HEADER_H),
+            m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_HEADER_BASE + g)),
             m_inst, nullptr);
-        SendMessageW(val, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontValue), TRUE);
+        SendMessageW(hdr, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontValue), TRUE);
+        y += S(HEADER_H);
+
+        int rows = (grp.count + COLS - 1) / COLS;
+        for (int i = 0; i < grp.count; ++i) {
+            int r = i / COLS;
+            int c = i % COLS;
+            int yy = y + r * S(ROW_H);
+            int x = m_colX[c];
+            const ItemDef& it = grp.items[i];
+
+            HWND lbl = CreateWindowW(L"STATIC", it.label,
+                WS_CHILD | WS_VISIBLE, x, yy, m_labelW, S(ROW_H),
+                m_hwnd, nullptr, m_inst, nullptr);
+            SendMessageW(lbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
+
+            HWND val = CreateWindowW(L"STATIC", L"--",
+                WS_CHILD | WS_VISIBLE, x + m_labelW + S(8), yy, m_valW[c], S(ROW_H),
+                m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(it.valueId)),
+                m_inst, nullptr);
+            SendMessageW(val, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontValue), TRUE);
+        }
+        y += rows * S(ROW_H) + S(GROUP_GAP);
     }
 
     // 分隔线
-    int sepY = S(FIRST_ROW_Y + 8 * ROW_H + 4);
+    int sepY = y + S(2);
     HWND sep = CreateWindowW(L"STATIC", L"",
         WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
         leftPad, sepY, m_clientW - leftPad * 2, 2, m_hwnd, nullptr, m_inst, nullptr);
     (void)sep;
 
-    // 曲线说明与曲线区（占满客户区宽度）
-    int cpuCapY = S(sepY + 8);
-    HWND cpuCap = CreateWindowW(L"STATIC", L"CPU 使用率（最近 2 分钟）",
-        WS_CHILD | WS_VISIBLE, leftPad, cpuCapY, m_graphW, S(16),
-        m_hwnd, nullptr, m_inst, nullptr);
-    SendMessageW(cpuCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontCaption), TRUE);
-
-    m_cpuGraphRect = { leftPad, cpuCapY + S(18), leftPad + m_graphW, cpuCapY + S(18 + GRAPH_H) };
-
-    int netCapY = cpuCapY + S(18 + GRAPH_H + 8);
-    HWND netCap = CreateWindowW(L"STATIC", L"网速（最近 2 分钟，↓下载 ↑上传）",
-        WS_CHILD | WS_VISIBLE, leftPad, netCapY, m_graphW, S(16),
-        m_hwnd, nullptr, m_inst, nullptr);
-    SendMessageW(netCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontCaption), TRUE);
-
-    m_netGraphRect = { leftPad, netCapY + S(18), leftPad + m_graphW, netCapY + S(18 + GRAPH_H) };
-
     // 设置区
-    int setY = netCapY + S(18 + GRAPH_H + 10);
+    int setY = sepY + S(10);
 
     m_chkAutostart = CreateWindowW(L"BUTTON", L"开机自动启动",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
@@ -297,7 +314,7 @@ void PanelWindow::CreateControls() {
 }
 
 // 实测三列网格宽度：标签列取最宽标签，数值列取最坏值文本宽度，
-// 保证数值随时间变化时不会被裁切
+// 保证数值随时间变化时不会被裁切；客户区高度按分组行数累加
 void PanelWindow::MeasureLayout() {
     HDC dc = GetDC(nullptr);
     HFONT oldL = static_cast<HFONT>(SelectObject(dc, m_fontLabel));
@@ -305,14 +322,18 @@ void PanelWindow::MeasureLayout() {
     SIZE ext{};
 
     int labelW = 0;
-    for (int i = 0; i < 23; ++i) {
-        GetTextExtentPoint32W(dc, kRowLabels[i], static_cast<int>(wcslen(kRowLabels[i])), &ext);
-        labelW = std::max(labelW, static_cast<int>(ext.cx));
-    }
     int valW[COLS] = {};
-    for (int i = 0; i < 23; ++i) {
-        GetTextExtentPoint32W(dc, kMeasureTexts[i], static_cast<int>(wcslen(kMeasureTexts[i])), &ext);
-        valW[i % COLS] = std::max(valW[i % COLS], static_cast<int>(ext.cx));
+    for (int g = 0; g < GROUP_COUNT; ++g) {
+        const GroupDef& grp = kGroups[g];
+        for (int i = 0; i < grp.count; ++i) {
+            GetTextExtentPoint32W(dc, grp.items[i].label,
+                static_cast<int>(wcslen(grp.items[i].label)), &ext);
+            labelW = std::max(labelW, static_cast<int>(ext.cx));
+            int c = i % COLS;
+            GetTextExtentPoint32W(dc, grp.items[i].measure,
+                static_cast<int>(wcslen(grp.items[i].measure)), &ext);
+            valW[c] = std::max(valW[c], static_cast<int>(ext.cx));
+        }
     }
 
     SelectObject(dc, oldL);
@@ -329,7 +350,15 @@ void PanelWindow::MeasureLayout() {
         x += m_labelW + S(8) + m_valW[c] + colGap;
     }
     m_clientW = x - colGap + S(16);
-    m_graphW = m_clientW - S(32);
+
+    // 客户区高度：分组标题行 + 数据行 + 组间距 + 设置区
+    int h = FIRST_ROW_Y;
+    for (int g = 0; g < GROUP_COUNT; ++g) {
+        int rows = (kGroups[g].count + COLS - 1) / COLS;
+        h += HEADER_H + rows * ROW_H + GROUP_GAP;
+    }
+    h += 2 + 10 + 22 + 12 + 28 + 16;   // 分隔线+间距+自启行+间距+按钮行+底边距
+    m_clientH = h;
 }
 
 // ============================================================
@@ -444,143 +473,6 @@ void PanelWindow::RefreshValues() {
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_CPU_ENERGY), buf);
     swprintf(buf, 160, L"%.2f Wh", d.gpu_energy_wh);
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_GPU_ENERGY), buf);
-
-    // 重绘曲线区域
-    InvalidateRect(m_hwnd, &m_cpuGraphRect, FALSE);
-    InvalidateRect(m_hwnd, &m_netGraphRect, FALSE);
-}
-
-// ============================================================
-// 曲线绘制
-// ============================================================
-
-// 绘制白色底、网格线、边框
-static void PrepareGraphArea(HDC dc, const RECT& rc) {
-    HBRUSH white = static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
-    FillRect(dc, &rc, white);
-
-    // 网格线（3 条横线 + 中竖线）
-    HPEN gridPen = CreatePen(PS_DOT, 1, RGB(215, 215, 215));
-    HPEN oldPen = static_cast<HPEN>(SelectObject(dc, gridPen));
-    int h = rc.bottom - rc.top;
-    int w = rc.right - rc.left;
-    for (int i = 1; i <= 3; ++i) {
-        int y = rc.top + h * i / 4;
-        MoveToEx(dc, rc.left, y, nullptr);
-        LineTo(dc, rc.right, y);
-    }
-    {
-        int x = rc.left + w / 2;
-        MoveToEx(dc, x, rc.top, nullptr);
-        LineTo(dc, x, rc.bottom);
-    }
-    SelectObject(dc, oldPen);
-    DeleteObject(gridPen);
-
-    // 边框
-    HPEN borderPen = CreatePen(PS_SOLID, 1, RGB(160, 160, 160));
-    oldPen = static_cast<HPEN>(SelectObject(dc, borderPen));
-    MoveToEx(dc, rc.left, rc.top, nullptr);
-    LineTo(dc, rc.right, rc.top);
-    LineTo(dc, rc.right, rc.bottom);
-    LineTo(dc, rc.left, rc.bottom);
-    LineTo(dc, rc.left, rc.top);
-    SelectObject(dc, oldPen);
-    DeleteObject(borderPen);
-}
-
-static void DrawNoData(HDC dc, const RECT& rc, HFONT captionFont) {
-    HFONT oldFont = static_cast<HFONT>(SelectObject(dc, captionFont));
-    SetTextColor(dc, RGB(130, 130, 130));
-    SetBkMode(dc, TRANSPARENT);
-    DrawTextW(dc, L"正在收集数据...", -1, const_cast<RECT*>(&rc),
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(dc, oldFont);
-}
-
-static void DrawSeries(HDC dc, const RECT& rc, const float* data, int count,
-    double maxVal, COLORREF color) {
-    int w = rc.right - rc.left;
-    int h = rc.bottom - rc.top;
-
-    HPEN pen = CreatePen(PS_SOLID, 2, color);
-    HPEN oldPen = static_cast<HPEN>(SelectObject(dc, pen));
-
-    // 最新样本固定在右侧，曲线向左生长
-    for (int i = 0; i < count; ++i) {
-        int x = rc.right - 3 - (count - 1 - i) * (w - 6) / (HistoryGraph::CAPACITY - 1);
-        double v = data[i];
-        if (v < 0) v = 0;
-        int y = rc.bottom - 3 - static_cast<int>(v / maxVal * (h - 6));
-        if (i == 0) MoveToEx(dc, x, y, nullptr);
-        else LineTo(dc, x, y);
-    }
-
-    SelectObject(dc, oldPen);
-    DeleteObject(pen);
-}
-
-static void DrawGraphInfo(HDC dc, const RECT& rc, HFONT captionFont, const wchar_t* text) {
-    HFONT oldFont = static_cast<HFONT>(SelectObject(dc, captionFont));
-    SetTextColor(dc, RGB(90, 90, 90));
-    SetBkMode(dc, TRANSPARENT);
-
-    SIZE ext{};
-    GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &ext);
-    int x = rc.right - ext.cx - 6;
-    int y = rc.top + 3;
-    TextOutW(dc, x, y, text, static_cast<int>(wcslen(text)));
-    SelectObject(dc, oldFont);
-}
-
-void PanelWindow::DrawGraphs(HDC dc) {
-    // 在临界区内拷贝历史数据
-    static float cpu[HistoryGraph::CAPACITY];
-    static float down[HistoryGraph::CAPACITY];
-    static float up[HistoryGraph::CAPACITY];
-    int count = 0;
-
-    EnterCriticalSection(&g_data_cs);
-    count = g_history.count;
-    for (int i = 0; i < count; ++i) {
-        cpu[i] = g_history.GetCpu(i);
-        down[i] = g_history.GetDown(i);
-        up[i] = g_history.GetUp(i);
-    }
-    LeaveCriticalSection(&g_data_cs);
-
-    // CPU 曲线（0-100% 固定刻度）
-    PrepareGraphArea(dc, m_cpuGraphRect);
-    if (count < 2) {
-        DrawNoData(dc, m_cpuGraphRect, m_fontCaption);
-    } else {
-        DrawSeries(dc, m_cpuGraphRect, cpu, count, 100.0, RGB(220, 80, 60));
-        wchar_t info[64];
-        swprintf(info, 64, L"当前 %.0f%%", cpu[count - 1]);
-        DrawGraphInfo(dc, m_cpuGraphRect, m_fontCaption, info);
-    }
-
-    // 网速曲线（自动刻度，下限 64 KB/s 防止抖动）
-    PrepareGraphArea(dc, m_netGraphRect);
-    if (count < 2) {
-        DrawNoData(dc, m_netGraphRect, m_fontCaption);
-    } else {
-        double maxVal = 0;
-        for (int i = 0; i < count; ++i) {
-            if (down[i] > maxVal) maxVal = down[i];
-            if (up[i] > maxVal) maxVal = up[i];
-        }
-        if (maxVal < 64) maxVal = 64;
-        maxVal *= 1.1;
-
-        DrawSeries(dc, m_netGraphRect, down, count, maxVal, RGB(50, 130, 230));
-        DrawSeries(dc, m_netGraphRect, up, count, maxVal, RGB(50, 170, 90));
-
-        wchar_t info[96];
-        swprintf(info, 96, L"↓ %.0f KB/s  ↑ %.0f KB/s  峰值 %.0f KB/s",
-            down[count - 1], up[count - 1], maxVal / 1.1);
-        DrawGraphInfo(dc, m_netGraphRect, m_fontCaption, info);
-    }
 }
 
 // ============================================================
@@ -659,12 +551,6 @@ void PanelWindow::OnTrayMessage(LPARAM lParam) {
     }
 }
 
-// 矩形 a 是否完全落在矩形 b 内
-static bool RectInsideRect(const RECT& a, const RECT& b) {
-    return a.left >= b.left && a.top >= b.top &&
-        a.right <= b.right && a.bottom <= b.bottom;
-}
-
 // ============================================================
 // 窗口过程
 // ============================================================
@@ -701,17 +587,6 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         Show(true);
         return 0;
 
-    case WM_ERASEBKGND: {
-        // 曲线区由 WM_PAINT 整体填白：跳过擦除避免每秒刷新闪烁；
-        // 其余区域走默认擦除（子控件文字刷新需要底色）
-        RECT up{};
-        GetUpdateRect(m_hwnd, &up, FALSE);
-        if (RectInsideRect(up, m_cpuGraphRect) || RectInsideRect(up, m_netGraphRect)) {
-            return 1;
-        }
-        return DefWindowProcW(m_hwnd, WM_ERASEBKGND, wp, lp);
-    }
-
     case WM_TRAYICON:
         OnTrayMessage(lp);
         return 0;
@@ -732,6 +607,11 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORSTATIC: {
         HDC dc = reinterpret_cast<HDC>(wp);
         int id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
+        // 分组标题：用该组主色
+        if (id >= ID_HEADER_BASE && id < ID_HEADER_BASE + GROUP_COUNT) {
+            SetTextColor(dc, kGroups[id - ID_HEADER_BASE].color);
+            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+        }
         switch (id) {
         case ID_VAL_CPU: SetTextColor(dc, RGB(200, 120, 0)); break;      // 橙
         case ID_VAL_MEM: SetTextColor(dc, RGB(140, 80, 180)); break;     // 紫
@@ -754,14 +634,6 @@ LRESULT PanelWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         default: SetTextColor(dc, RGB(0, 0, 0)); break;
         }
         return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
-    }
-
-    case WM_PAINT: {
-        PAINTSTRUCT ps{};
-        HDC dc = BeginPaint(m_hwnd, &ps);
-        DrawGraphs(dc);
-        EndPaint(m_hwnd, &ps);
-        return 0;
     }
     }
 
