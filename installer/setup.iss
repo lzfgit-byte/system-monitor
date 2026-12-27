@@ -72,9 +72,9 @@ var
   ResultCode: Integer;
 begin
   Result := True;
-  Exec(ExpandConstant('{sys\taskkill.exe}'), '/F /IM monitor.exe', '',
+  Exec(ExpandConstant('{sys}\taskkill.exe}'), '/F /IM monitor.exe', '',
     SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys\taskkill.exe}'), '/F /IM cputemp.exe', '',
+  Exec(ExpandConstant('{sys}\taskkill.exe}'), '/F /IM cputemp.exe', '',
     SW_HIDE, ewWaitUntilTerminated, ResultCode);
   // ping -n 3 阻塞约 2 秒，给提权辅助进程自退出留时间
   Exec(ExpandConstant('{cmd}'), '/c ping -n 3 127.0.0.1 >nul', '',
