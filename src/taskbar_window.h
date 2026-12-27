@@ -4,8 +4,9 @@
 //
 // 顶层透明悬浮窗覆盖在任务栏托盘区（TrayNotifyWnd）左侧
 // （嵌入子窗口在 Win11 任务栏合成渲染下不显示，实测）。
-// 背景用色键抠像实现透明；白色文字，借鉴 TrafficMonitor 的
-// 两行紧凑样式。勾选项按用户自定义顺序每 2 个自动分一列（上/下），
+// 逐像素 Alpha（UpdateLayeredWindow）实现透明：整块矩形都接收鼠标命中
+// （色键方案透明像素会让鼠标穿透，右键触发范围只剩文字像素）。
+// 白色文字，借鉴 TrafficMonitor 的两行紧凑样式。勾选项按用户自定义顺序每 2 个自动分一列（上/下），
 // 列宽跨行取最大值保证垂直对齐；标题可自定义；奇数个时末位多余一项不显示。
 // 鼠标悬停时弹出详情窗口，内容为用户自定义模板（$占位符展开）。
 // ============================================================
@@ -47,7 +48,7 @@ private:
     bool IsFullscreenActive() const;   // 探测是否有顶层窗口完整覆盖任务栏所在屏幕
     void RebuildLayout();         // 组装文本、测量宽度、计算位置
     void ApplyPosition(int x, int y, int w, int h);
-    void OnPaint();
+    void Render();
     void BuildGrid();
     void CreateFontIfNeed();
     bool IsCoveredByTaskbar() const;  // Z 序判断读窗是否被任务栏压在下面
@@ -68,6 +69,12 @@ private:
     HFONT m_font = nullptr;
     std::vector<std::vector<Segment>> m_grid;    // 行 × 列 单元格
     std::vector<int> m_colW;                     // 每列宽度（跨行取最大，保证对齐）
+
+    // 逐像素 Alpha 渲染资源（与悬浮详情窗同方案）
+    HDC m_memdc = nullptr;
+    HBITMAP m_dib = nullptr;
+    void* m_bits = nullptr;
+    int m_w = 0, m_h = 0;
 };
 
 // ============================================================

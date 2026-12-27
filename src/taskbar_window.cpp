@@ -8,8 +8,9 @@
 TaskbarWindow g_taskbar;
 HoverWindow g_hover;
 
-// 色键抠像用的背景色（不用纯黑，避免 Win11 深色模式下的已知问题）
-static constexpr COLORREF kTransparentColor = RGB(1, 1, 1);
+// 背景 alpha：0 全透明但鼠标穿透（实测）；1 视觉与透明无异且整块矩形
+// 都接收鼠标命中，右键/左键触发范围即整个读数块
+static constexpr DWORD kBgAlpha = 0x01000000;
 
 static constexpr int kLeftPad = 10;   // 文本块左内边距
 static constexpr int kSegGap = 16;    // 段与段之间的间距
@@ -79,8 +80,6 @@ bool TaskbarWindow::Create(HINSTANCE hInst) {
     m_embedded = false;
     if (!m_hwnd) return false;
 
-    SetLayeredWindowAttributes(m_hwnd, kTransparentColor, 255, LWA_COLORKEY);
-
     g_reorderHook = SetWinEventHook(EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER,
         nullptr, ReorderHook, 0, 0, WINEVENT_OUTOFCONTEXT);
 
@@ -100,6 +99,16 @@ void TaskbarWindow::Destroy() {
         DeleteObject(m_font);
         m_font = nullptr;
     }
+    if (m_dib) {
+        DeleteObject(m_dib);
+        m_dib = nullptr;
+    }
+    if (m_memdc) {
+        DeleteDC(m_memdc);
+        m_memdc = nullptr;
+    }
+    m_bits = nullptr;
+    m_w = m_h = 0;
     if (m_hwnd) {
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
@@ -135,7 +144,7 @@ void TaskbarWindow::CreateFontIfNeed() {
     m_font = CreateFontW(
         -height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 }
 
 // ============================================================
@@ -179,7 +188,6 @@ void TaskbarWindow::ApplyPosition(int x, int y, int w, int h) {
     m_lastY = y;
     m_lastW = w;
     m_lastH = h;
-    MoveWindow(m_hwnd, x, y, w, h, TRUE);
 }
 
 void TaskbarWindow::RebuildLayout() {
@@ -398,14 +406,14 @@ void TaskbarWindow::RepositionIfNeeded() {
     if (m_fsHidden) return;     // 全屏期间保持隐藏，不重申置顶、不重排
     ReassertTopmost();
     RebuildLayout();
-    InvalidateRect(m_hwnd, nullptr, TRUE);
+    Render();
     if (g_hover.IsVisible()) g_hover.RefreshContent(m_hwnd);
 }
 
 void TaskbarWindow::Refresh() {
     if (!m_hwnd || !IsWindowVisible(m_hwnd)) return;
     RebuildLayout();
-    InvalidateRect(m_hwnd, nullptr, TRUE);
+    Render();
     if (g_hover.IsVisible()) g_hover.RefreshContent(m_hwnd);
 }
 
@@ -433,31 +441,50 @@ void TaskbarWindow::UpdateHover() {
 }
 
 // ============================================================
-// 绘制
+// 绘制：逐像素 Alpha（UpdateLayeredWindow）
 // ============================================================
 
-void TaskbarWindow::OnPaint() {
-    PAINTSTRUCT ps{};
-    HDC dc = BeginPaint(m_hwnd, &ps);
+void TaskbarWindow::Render() {
+    if (!m_hwnd) return;
+    int w = std::max(m_width, 4);
+    int h = std::max(m_height, 4);
 
-    RECT rc{};
-    GetClientRect(m_hwnd, &rc);
+    // 尺寸变化时重建 DIB
+    if (m_dib && (w != m_w || h != m_h)) {
+        DeleteObject(m_dib);
+        m_dib = nullptr;
+        if (m_memdc) { DeleteDC(m_memdc); m_memdc = nullptr; }
+    }
+    if (!m_dib) {
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;    // 上到下，便于逐行填充
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        m_dib = CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &m_bits, nullptr, 0);
+        if (!m_dib) return;
+        m_memdc = CreateCompatibleDC(nullptr);
+        SelectObject(m_memdc, m_dib);
+        m_w = w;
+        m_h = h;
+    }
 
-    // 背景填充为色键颜色（呈现透明效果）
-    HBRUSH bg = CreateSolidBrush(kTransparentColor);
-    FillRect(dc, &rc, bg);
-    DeleteObject(bg);
+    // 背景填充为近透明（alpha=1：视觉透明且整块矩形接收鼠标命中）
+    DWORD* px = static_cast<DWORD*>(m_bits);
+    for (int i = 0; i < w * h; ++i) px[i] = kBgAlpha;
 
-    if (m_font) SelectObject(dc, m_font);
-    SetBkMode(dc, TRANSPARENT);
+    // 绘制白色文字（灰度抗锯齿，避免 ClearType 在透明底上的彩边）
+    SelectObject(m_memdc, m_font);
+    SetBkMode(m_memdc, TRANSPARENT);
 
     // 行高与整块垂直居中
     int lineHeight = 10;
     TEXTMETRICW tm{};
-    if (GetTextMetrics(dc, &tm)) lineHeight = tm.tmHeight + 2;
+    if (GetTextMetrics(m_memdc, &tm)) lineHeight = tm.tmHeight + 2;
 
     int blockH = lineHeight * static_cast<int>(m_grid.size()) - 2;
-    int y = (rc.bottom - blockH) / 2;
+    int y = (h - blockH) / 2;
     if (y < 0) y = 0;
 
     for (size_t r = 0; r < m_grid.size(); ++r) {
@@ -465,13 +492,18 @@ void TaskbarWindow::OnPaint() {
         int lineY = y + static_cast<int>(r) * lineHeight;
         int x = kLeftPad;
         for (size_t c = 0; c < row.size(); ++c) {
-            SetTextColor(dc, row[c].color);
-            TextOutW(dc, x, lineY, row[c].text.c_str(), static_cast<int>(row[c].text.size()));
+            SetTextColor(m_memdc, row[c].color);
+            TextOutW(m_memdc, x, lineY, row[c].text.c_str(), static_cast<int>(row[c].text.size()));
             x += m_colW[c] + kSegGap;
         }
     }
 
-    EndPaint(m_hwnd, &ps);
+    // 定位与内容一次更新（位置由 UpdateLayeredWindow 设置）
+    POINT ptl{ static_cast<LONG>(m_lastX), static_cast<LONG>(m_lastY) };
+    POINT ptSrc{ 0, 0 };
+    SIZE sz{ w, h };
+    BLENDFUNCTION bf{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    UpdateLayeredWindow(m_hwnd, nullptr, &ptl, &sz, m_memdc, &ptSrc, 0, &bf, ULW_ALPHA);
 }
 
 // ============================================================
@@ -495,12 +527,8 @@ LRESULT CALLBACK TaskbarWindow::WndProcThunk(HWND hwnd, UINT msg, WPARAM wp, LPA
 
 LRESULT TaskbarWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-    case WM_PAINT:
-        OnPaint();
-        return 0;
-
     case WM_ERASEBKGND:
-        return 1;   // 背景由 OnPaint 填充，避免闪烁
+        return 1;   // 内容由 UpdateLayeredWindow 更新，无需擦背景
 
     case WM_LBUTTONUP:
         // 点击读数打开面板
