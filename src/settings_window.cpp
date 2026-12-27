@@ -121,6 +121,9 @@ void SettingsWindow::Show(bool show) {
     if (show) {
         SetForegroundWindow(m_hwnd);
         SetActiveWindow(m_hwnd);
+        // 打开时刷新：创建时的刷新发生在窗口隐藏期，控件（尤其下拉框编辑框文本）
+        // 可能未同步；打开时再同步一次，避免显示陈旧状态
+        RefreshFromConfig();
     }
 }
 
@@ -525,6 +528,26 @@ static std::wstring AutoModeName() {
     }
 }
 
+// 读取下拉框当前表达的模式名。preferList=true 时先读选中列表项：
+// CBN_SELCHANGE 到达时编辑框文本可能尚未同步（甚至为空），列表选择才是可靠来源；
+// preferList=false（保存/删除）时先读编辑框文本（用户手动输入的新名称），
+// 编辑框为空时回退到选中项
+static std::wstring ComboModeName(HWND combo, bool preferList) {
+    wchar_t edit[128] = {};
+    GetWindowTextW(combo, edit, 128);
+    wchar_t item[128] = {};
+    int sel = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
+    if (sel >= 0) {
+        SendMessageW(combo, CB_GETLBTEXT, sel, reinterpret_cast<LPARAM>(item));
+    }
+    if (preferList) {
+        if (item[0]) return item;
+        return edit;
+    }
+    if (edit[0]) return edit;
+    return item;
+}
+
 // 重建模式下拉框：列出全部模式文件；编辑框显示当前模式名（在列表中则选中）
 void SettingsWindow::RefreshModeCombo() {
     // CB_SETCURSEL 等可能触发 CBN_SELCHANGE 通知，用同步标志屏蔽级联
@@ -542,6 +565,8 @@ void SettingsWindow::RefreshModeCombo() {
     }
     if (sel >= 0) {
         SendMessageW(m_cboMode, CB_SETCURSEL, sel, 0);
+        // CB_SETCURSEL 不保证同步编辑框文本（窗口隐藏期尤其如此），显式写入
+        SetWindowTextW(m_cboMode, active.c_str());
     } else {
         SetWindowTextW(m_cboMode, active.c_str());
     }
@@ -553,17 +578,14 @@ void SettingsWindow::OnCommand(int ctrlId, int notify) {
 
     // 配置模式：下拉框选择即切换
     if (ctrlId == ID_MODE_COMBO && notify == CBN_SELCHANGE && !m_syncing) {
-        wchar_t buf[128] = {};
-        GetWindowTextW(m_cboMode, buf, 128);
-        if (Config::SwitchMode(buf)) OnModeSwitched();
+        std::wstring name = ComboModeName(m_cboMode, true);
+        if (Config::SwitchMode(name)) OnModeSwitched();
         return;
     }
 
     // 当前配置保存为模式（同名覆盖；名称为空时自动编号）
     if (ctrlId == ID_MODE_SAVE) {
-        wchar_t buf[128] = {};
-        GetWindowTextW(m_cboMode, buf, 128);
-        std::wstring name = buf;
+        std::wstring name = ComboModeName(m_cboMode, false);
         size_t a = 0, b = name.size();
         while (a < b && (name[a] == L' ' || name[a] == L'\t')) ++a;
         while (b > a && (name[b - 1] == L' ' || name[b - 1] == L'\t')) --b;
@@ -576,9 +598,8 @@ void SettingsWindow::OnCommand(int ctrlId, int notify) {
 
     // 删除与下拉框文本同名的模式
     if (ctrlId == ID_MODE_DEL) {
-        wchar_t buf[128] = {};
-        GetWindowTextW(m_cboMode, buf, 128);
-        Config::DeleteMode(buf);
+        std::wstring name = ComboModeName(m_cboMode, false);
+        Config::DeleteMode(name);
         RefreshModeCombo();
         return;
     }
