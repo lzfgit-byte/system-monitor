@@ -27,16 +27,20 @@ static constexpr int ID_EXPORT = 313;
 static constexpr int ID_LLM_EDIT = 314;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
-static constexpr int CLIENT_W = 460;
-static constexpr int CLIENT_H = 838;
+// 项目行双列排布（每列 ROWS_PER_COL 行），窗口加宽压矮
+static constexpr int CLIENT_W = 720;
+static constexpr int CLIENT_H = 640;
 static constexpr int X = 16;
+static constexpr int COL2_X = 370;          // 第二列起点
 static constexpr int ROW_H = 26;
 static constexpr int FIRST_ROW_Y = 64;
-static constexpr int DETAIL_CAP_Y = 560;   // 项目行 15→18 项后整体下移
-static constexpr int DETAIL_EDIT_Y = 620;
-static constexpr int LLM_ROW_Y = 736;
-static constexpr int PATH_ROW_Y = 768;
-static constexpr int BTN_Y = 798;
+static constexpr int ROWS_PER_COL = (ITEM_COUNT + 1) / 2;
+static constexpr int ODD_Y = FIRST_ROW_Y + ROWS_PER_COL * ROW_H + 6;
+static constexpr int DETAIL_CAP_Y = 360;
+static constexpr int DETAIL_EDIT_Y = 424;
+static constexpr int LLM_ROW_Y = 530;
+static constexpr int PATH_ROW_Y = 562;
+static constexpr int BTN_Y = 596;
 
 #define S(v) MulDiv((v), m_scalePct, 100)
 
@@ -148,53 +152,57 @@ void SettingsWindow::CreateControls() {
         m_inst, nullptr);
     SendMessageW(m_editFont, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
-    // 列标题
-    struct Caption { const wchar_t* text; int x; int w; };
+    // 列标题（双列各重复一次）
+    struct Caption { const wchar_t* text; int dx; int w; };
     static const Caption kCaptions[] = {
-        { L"项目", 42, 92 },
-        { L"任务栏标题（留空 = 默认）", 138, 204 },
-        { L"排序", 348, 60 },
+        { L"项目", 26, 104 },
+        { L"标题（空=默认）", 134, 134 },
+        { L"排序", 272, 60 },
     };
-    for (const auto& c : kCaptions) {
-        HWND h = CreateWindowW(L"STATIC", c.text,
-            WS_CHILD | WS_VISIBLE, S(c.x), S(44), S(c.w), S(16),
-            m_hwnd, nullptr, m_inst, nullptr);
-        SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
+    for (int col = 0; col < 2; ++col) {
+        int colX = (col == 0) ? X : COL2_X;
+        for (const auto& c : kCaptions) {
+            HWND h = CreateWindowW(L"STATIC", c.text,
+                WS_CHILD | WS_VISIBLE, S(colX + c.dx), S(44), S(c.w), S(16),
+                m_hwnd, nullptr, m_inst, nullptr);
+            SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
+        }
     }
 
-    // 项目行：勾选 + 名称 + 标题编辑框 + 上/下移
+    // 项目行：勾选 + 名称 + 标题编辑框 + 上/下移（前一半左列、后一半右列）
     for (int r = 0; r < ITEM_COUNT; ++r) {
-        int y = FIRST_ROW_Y + r * ROW_H;
+        int colX = (r < ROWS_PER_COL) ? X : COL2_X;
+        int y = FIRST_ROW_Y + (r % ROWS_PER_COL) * ROW_H;
         Row& row = m_rows[r];
 
         row.chk = CreateWindowW(L"BUTTON", L"",
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-            S(X), S(y + 2), S(20), S(20),
+            S(colX), S(y + 2), S(20), S(20),
             m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CHK_BASE + r)),
             m_inst, nullptr);
 
         row.name = CreateWindowW(L"STATIC", L"",
-            WS_CHILD | WS_VISIBLE, S(42), S(y), S(92), S(24),
+            WS_CHILD | WS_VISIBLE, S(colX + 26), S(y), S(104), S(24),
             m_hwnd, nullptr, m_inst, nullptr);
         SendMessageW(row.name, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
         row.edit = CreateWindowW(L"EDIT", L"",
             WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-            S(138), S(y + 1), S(204), S(22),
+            S(colX + 134), S(y + 1), S(134), S(22),
             m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_EDIT_BASE + r)),
             m_inst, nullptr);
         SendMessageW(row.edit, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
         row.up = CreateWindowW(L"BUTTON", L"↑",
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            S(348), S(y + 1), S(28), S(22),
+            S(colX + 272), S(y + 1), S(28), S(22),
             m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_UP_BASE + r)),
             m_inst, nullptr);
         SendMessageW(row.up, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
         row.down = CreateWindowW(L"BUTTON", L"↓",
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            S(380), S(y + 1), S(28), S(22),
+            S(colX + 302), S(y + 1), S(28), S(22),
             m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_DOWN_BASE + r)),
             m_inst, nullptr);
         SendMessageW(row.down, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
@@ -202,31 +210,31 @@ void SettingsWindow::CreateControls() {
 
     // 奇数红色提示
     m_lblOdd = CreateWindowW(L"STATIC", L"",
-        WS_CHILD | WS_VISIBLE, S(X), S(FIRST_ROW_Y + ITEM_COUNT * ROW_H + 6), S(430), S(20),
+        WS_CHILD | WS_VISIBLE, S(X), S(ODD_Y), S(688), S(20),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(m_lblOdd, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
     // 悬浮详情模板说明
     HWND cap = CreateWindowW(L"STATIC", L"悬浮详细内容（鼠标悬停在任务栏读数上时显示，每行一条）:",
-        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y), S(430), S(18),
+        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y), S(688), S(18),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(cap, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
     m_lblHint1 = CreateWindowW(L"STATIC",
         L"占位符: $cpu $cputemp $cpupower $cpufan $mem $memused $memtotal $down $up",
-        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y + 20), S(430), S(16),
+        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y + 20), S(688), S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(m_lblHint1, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
 
     m_lblHint2 = CreateWindowW(L"STATIC",
         L"$diskusage $diskread $diskwrite $gpu $gpupower $gpufan $vram $gputemp $toks $prefill $state $tokin $tokout",
-        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y + 38), S(430), S(16),
+        WS_CHILD | WS_VISIBLE, S(X), S(DETAIL_CAP_Y + 38), S(688), S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(m_lblHint2, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontSmall), TRUE);
 
     m_editDetail = CreateWindowW(L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | ES_AUTOHSCROLL,
-        S(X), S(DETAIL_EDIT_Y), S(428), S(108),
+        S(X), S(DETAIL_EDIT_Y), S(688), S(96),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_DETAIL)),
         m_inst, nullptr);
     SendMessageW(m_editDetail, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
@@ -239,7 +247,7 @@ void SettingsWindow::CreateControls() {
 
     m_editLlm = CreateWindowW(L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-        S(84), S(LLM_ROW_Y), S(360), S(24),
+        S(84), S(LLM_ROW_Y), S(600), S(24),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LLM_EDIT)),
         m_inst, nullptr);
     SendMessageW(m_editLlm, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
@@ -252,20 +260,20 @@ void SettingsWindow::CreateControls() {
 
     m_editPath = CreateWindowW(L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | ES_READONLY | ES_AUTOHSCROLL,
-        S(84), S(PATH_ROW_Y), S(240), S(24),
+        S(84), S(PATH_ROW_Y), S(400), S(24),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(m_editPath, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
     HWND browse = CreateWindowW(L"BUTTON", L"浏览...",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        S(330), S(PATH_ROW_Y), S(62), S(24),
+        S(492), S(PATH_ROW_Y), S(62), S(24),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BROWSE)),
         m_inst, nullptr);
     SendMessageW(browse, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
 
     HWND exportBtn = CreateWindowW(L"BUTTON", L"导出...",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        S(398), S(PATH_ROW_Y), S(56), S(24),
+        S(560), S(PATH_ROW_Y), S(56), S(24),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_EXPORT)),
         m_inst, nullptr);
     SendMessageW(exportBtn, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
@@ -280,7 +288,7 @@ void SettingsWindow::CreateControls() {
 
     HWND close = CreateWindowW(L"BUTTON", L"关闭",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        S(360), S(BTN_Y), S(84), S(28),
+        S(620), S(BTN_Y), S(84), S(28),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CLOSE)),
         m_inst, nullptr);
     SendMessageW(close, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), TRUE);
