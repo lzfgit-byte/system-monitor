@@ -38,15 +38,39 @@ static constexpr int ID_BTN_SETTINGS = 142;
 static constexpr int ID_MENU_SHOW = 150;
 
 // ---- 布局常量（96 DPI 基准像素，实际使用时按 m_scalePct 缩放）----
-static constexpr int CLIENT_W = 460;
-static constexpr int CLIENT_H = 730;   // 含 5 行本次运行累计统计
-static constexpr int LABEL_X = 16;
-static constexpr int VALUE_X = 140;
+static constexpr int CLIENT_H = 442;   // 6 行 × 3 列数据网格 + 曲线 + 基础设置
 static constexpr int ROW_H = 24;
 static constexpr int FIRST_ROW_Y = 14;
-static constexpr int GRAPH_X = 16;
-static constexpr int GRAPH_W = 428;
+static constexpr int COLS = 3;         // 一行三列
 static constexpr int GRAPH_H = 70;
+
+// ---- 数据行：标签与数值控件 ID（行优先排列，每行 3 列）----
+static const wchar_t* const kRowLabels[18] = {
+    L"CPU 使用率", L"CPU 功率", L"CPU 风扇",
+    L"CPU 温度", L"内存", L"下载",
+    L"上传", L"磁盘占用", L"GPU 使用率",
+    L"GPU 功率", L"GPU 风扇", L"GPU 显存",
+    L"GPU 温度", L"运行时长", L"磁盘读总量",
+    L"磁盘写总量", L"CPU 能量消耗", L"GPU 能量消耗"
+};
+static const int kValueIds[18] = {
+    ID_VAL_CPU, ID_VAL_CPU_POWER, ID_VAL_CPU_FAN,
+    ID_VAL_CPU_TEMP, ID_VAL_MEM, ID_VAL_DOWN,
+    ID_VAL_UP, ID_VAL_DISK_USE, ID_VAL_GPU_USE,
+    ID_VAL_GPU_POWER, ID_VAL_GPU_FAN, ID_VAL_VRAM,
+    ID_VAL_GPU_TEMP, ID_VAL_UPTIME, ID_VAL_DISK_READ_TOTAL,
+    ID_VAL_DISK_WRITE_TOTAL, ID_VAL_CPU_ENERGY, ID_VAL_GPU_ENERGY
+};
+
+// 宽度测量用的最坏值文本：保证数值变化时不会被裁切
+static const wchar_t* const kMeasureTexts[18] = {
+    L"100 %", L"9999.9 W", L"99999 RPM",
+    L"999 ℃", L"100 %   (128.0 GB / 128.0 GB)", L"9999.99 MB/s",
+    L"9999.99 MB/s", L"100 %   (读 999.9 MB/s / 写 999.9 MB/s)", L"100 %",
+    L"9999.9 W", L"99999 RPM", L"100 %   (128.0 GB / 128.0 GB)",
+    L"999 ℃", L"999 小时 99 分", L"9999 GB",
+    L"9999 GB", L"9999.99 Wh", L"9999.99 Wh"
+};
 
 // 刷新间隔选项（毫秒）
 static constexpr int kIntervalOptions[4] = { 500, 1000, 2000, 5000 };
@@ -82,7 +106,10 @@ bool PanelWindow::Create(HINSTANCE hInst) {
     }
 
     // 计算窗口尺寸（含边框标题栏）
-    RECT rc{ 0, 0, S(CLIENT_W), S(CLIENT_H) };
+    CreateFonts();
+    MeasureLayout();
+
+    RECT rc{ 0, 0, m_clientW, S(CLIENT_H) };
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRectEx(&rc, style, FALSE, WS_EX_COMPOSITED);
 
@@ -101,7 +128,6 @@ bool PanelWindow::Create(HINSTANCE hInst) {
     SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
-    CreateFonts();
     CreateControls();
     ApplyConfigToControls();
     RefreshValues();
@@ -153,80 +179,69 @@ void PanelWindow::CreateFonts() {
 // ============================================================
 
 void PanelWindow::CreateControls() {
-    static const wchar_t* kRowLabels[18] = {
-        L"CPU 使用率", L"CPU 功率", L"CPU 风扇", L"CPU 温度",
-        L"内存", L"下载", L"上传",
-        L"磁盘占用",
-        L"GPU 使用率", L"GPU 功率", L"GPU 风扇", L"GPU 显存", L"GPU 温度",
-        L"运行时长", L"磁盘读总量", L"磁盘写总量", L"CPU 能量消耗", L"GPU 能量消耗"
-    };
-    static const int kValueIds[18] = {
-        ID_VAL_CPU, ID_VAL_CPU_POWER, ID_VAL_CPU_FAN, ID_VAL_CPU_TEMP,
-        ID_VAL_MEM, ID_VAL_DOWN, ID_VAL_UP,
-        ID_VAL_DISK_USE,
-        ID_VAL_GPU_USE, ID_VAL_GPU_POWER, ID_VAL_GPU_FAN, ID_VAL_VRAM, ID_VAL_GPU_TEMP,
-        ID_VAL_UPTIME, ID_VAL_DISK_READ_TOTAL, ID_VAL_DISK_WRITE_TOTAL,
-        ID_VAL_CPU_ENERGY, ID_VAL_GPU_ENERGY
-    };
+    const int leftPad = S(16);
 
-    // 数据行：标签 + 数值
+    // 数据网格：一行三列；列 X、标签宽、数值宽在 MeasureLayout 中实测
     for (int i = 0; i < 18; ++i) {
-        int y = S(FIRST_ROW_Y + i * ROW_H);
+        int r = i / COLS;
+        int c = i % COLS;
+        int y = S(FIRST_ROW_Y + r * ROW_H);
+        int x = m_colX[c];
 
         HWND lbl = CreateWindowW(L"STATIC", kRowLabels[i],
-            WS_CHILD | WS_VISIBLE, S(LABEL_X), y, S(120), S(ROW_H),
+            WS_CHILD | WS_VISIBLE, x, y, m_labelW, S(ROW_H),
             m_hwnd, nullptr, m_inst, nullptr);
         SendMessageW(lbl, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 
         HWND val = CreateWindowW(L"STATIC", L"--",
-            WS_CHILD | WS_VISIBLE, S(VALUE_X), y, S(300), S(ROW_H),
+            WS_CHILD | WS_VISIBLE, x + m_labelW + S(8), y, m_valW[c], S(ROW_H),
             m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kValueIds[i])),
             m_inst, nullptr);
         SendMessageW(val, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontValue), TRUE);
     }
 
     // 分隔线
-    int sepY = S(FIRST_ROW_Y + 18 * ROW_H + 4);
+    int sepY = S(FIRST_ROW_Y + 6 * ROW_H + 4);
     HWND sep = CreateWindowW(L"STATIC", L"",
         WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
-        S(12), sepY, S(436), 2, m_hwnd, nullptr, m_inst, nullptr);
+        leftPad, sepY, m_clientW - leftPad * 2, 2, m_hwnd, nullptr, m_inst, nullptr);
     (void)sep;
 
-    // 曲线说明
+    // 曲线说明与曲线区（占满客户区宽度）
     int cpuCapY = S(sepY + 8);
     HWND cpuCap = CreateWindowW(L"STATIC", L"CPU 使用率（最近 2 分钟）",
-        WS_CHILD | WS_VISIBLE, S(GRAPH_X), cpuCapY, S(300), S(16),
+        WS_CHILD | WS_VISIBLE, leftPad, cpuCapY, m_graphW, S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(cpuCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontCaption), TRUE);
 
-    m_cpuGraphRect = { S(GRAPH_X), S(cpuCapY + 18), S(GRAPH_X + GRAPH_W), S(cpuCapY + 18 + GRAPH_H) };
+    m_cpuGraphRect = { leftPad, cpuCapY + S(18), leftPad + m_graphW, cpuCapY + S(18 + GRAPH_H) };
 
-    int netCapY = S(cpuCapY + 18 + GRAPH_H + 8);
+    int netCapY = cpuCapY + S(18 + GRAPH_H + 8);
     HWND netCap = CreateWindowW(L"STATIC", L"网速（最近 2 分钟，↓下载 ↑上传）",
-        WS_CHILD | WS_VISIBLE, S(GRAPH_X), netCapY, S(300), S(16),
+        WS_CHILD | WS_VISIBLE, leftPad, netCapY, m_graphW, S(16),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(netCap, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontCaption), TRUE);
 
-    m_netGraphRect = { S(GRAPH_X), S(netCapY + 18), S(GRAPH_X + GRAPH_W), S(netCapY + 18 + GRAPH_H) };
+    m_netGraphRect = { leftPad, netCapY + S(18), leftPad + m_graphW, netCapY + S(18 + GRAPH_H) };
 
     // 设置区
-    int setY = S(netCapY + 18 + GRAPH_H + 10);
+    int setY = netCapY + S(18 + GRAPH_H + 10);
 
     m_chkAutostart = CreateWindowW(L"BUTTON", L"开机自动启动",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        S(LABEL_X), setY, S(180), S(22),
+        leftPad, setY, S(180), S(22),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CHK_AUTOSTART)),
         m_inst, nullptr);
     SendMessageW(m_chkAutostart, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 
     HWND intLabel = CreateWindowW(L"STATIC", L"刷新间隔:",
-        WS_CHILD | WS_VISIBLE, S(LABEL_X + 194), S(setY + 2), S(80), S(20),
+        WS_CHILD | WS_VISIBLE, leftPad + S(194), setY + S(2), S(80), S(20),
         m_hwnd, nullptr, m_inst, nullptr);
     SendMessageW(intLabel, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 
     m_cboInterval = CreateWindowW(L"COMBOBOX", L"",
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
-        S(LABEL_X + 272), S(setY - 2), S(100), S(120),
+        leftPad + S(272), setY - S(2), S(100), S(120),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CBO_INTERVAL)),
         m_inst, nullptr);
     SendMessageW(m_cboInterval, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
@@ -235,28 +250,65 @@ void PanelWindow::CreateControls() {
     SendMessageW(m_cboInterval, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"2 秒"));
     SendMessageW(m_cboInterval, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"5 秒"));
 
-    // 按钮
-    int btnY = S(setY + 34);
+    // 按钮：设置在左，隐藏/退出右对齐
+    int btnY = setY + S(34);
+    const int rightPad = S(16);
     m_btnSettings = CreateWindowW(L"BUTTON", L"任务栏设置",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        S(LABEL_X), btnY, S(110), S(28),
+        leftPad, btnY, S(110), S(28),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_SETTINGS)),
         m_inst, nullptr);
     SendMessageW(m_btnSettings, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
 
-    m_btnClose = CreateWindowW(L"BUTTON", L"隐藏到托盘",
-        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        S(270), btnY, S(84), S(28),
-        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_CLOSE)),
-        m_inst, nullptr);
-    SendMessageW(m_btnClose, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
-
     m_btnExit = CreateWindowW(L"BUTTON", L"退出",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        S(360), btnY, S(84), S(28),
+        m_clientW - rightPad - S(84), btnY, S(84), S(28),
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_EXIT)),
         m_inst, nullptr);
     SendMessageW(m_btnExit, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
+
+    m_btnClose = CreateWindowW(L"BUTTON", L"隐藏到托盘",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        m_clientW - rightPad - S(84) - S(6), btnY, S(84), S(28),
+        m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_CLOSE)),
+        m_inst, nullptr);
+    SendMessageW(m_btnClose, WM_SETFONT, reinterpret_cast<WPARAM>(m_fontLabel), TRUE);
+}
+
+// 实测三列网格宽度：标签列取最宽标签，数值列取最坏值文本宽度，
+// 保证数值随时间变化时不会被裁切
+void PanelWindow::MeasureLayout() {
+    HDC dc = GetDC(nullptr);
+    HFONT oldL = static_cast<HFONT>(SelectObject(dc, m_fontLabel));
+    HFONT oldV = static_cast<HFONT>(SelectObject(dc, m_fontValue));
+    SIZE ext{};
+
+    int labelW = 0;
+    for (int i = 0; i < 18; ++i) {
+        GetTextExtentPoint32W(dc, kRowLabels[i], static_cast<int>(wcslen(kRowLabels[i])), &ext);
+        labelW = std::max(labelW, static_cast<int>(ext.cx));
+    }
+    int valW[COLS] = {};
+    for (int i = 0; i < 18; ++i) {
+        GetTextExtentPoint32W(dc, kMeasureTexts[i], static_cast<int>(wcslen(kMeasureTexts[i])), &ext);
+        valW[i % COLS] = std::max(valW[i % COLS], static_cast<int>(ext.cx));
+    }
+
+    SelectObject(dc, oldL);
+    SelectObject(dc, oldV);
+    ReleaseDC(nullptr, dc);
+
+    m_labelW = labelW + S(6);
+    for (int c = 0; c < COLS; ++c) m_valW[c] = valW[c] + S(6);
+
+    const int colGap = S(18);
+    int x = S(16);
+    for (int c = 0; c < COLS; ++c) {
+        m_colX[c] = x;
+        x += m_labelW + S(8) + m_valW[c] + colGap;
+    }
+    m_clientW = x - colGap + S(16);
+    m_graphW = m_clientW - S(32);
 }
 
 // ============================================================

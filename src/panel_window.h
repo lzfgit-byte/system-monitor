@@ -33,10 +33,18 @@ private:
     void ApplyConfigToControls();
     void CreateControls();
     void CreateFonts();
+    void MeasureLayout();         // 创建前实测三列网格宽度
 
     HWND m_hwnd = nullptr;
     HINSTANCE m_inst = nullptr;
     int m_scalePct = 100;          // DPI 缩放百分比
+
+    // 三列数据网格布局（创建时按字体实测宽度计算，绝对像素）
+    int m_clientW = 0;             // 客户区宽度
+    int m_labelW = 0;              // 标签列宽（三列共用）
+    int m_valW[3] = {};            // 每列数值宽（按最坏值文本实测）
+    int m_colX[3] = {};            // 每列起点 X
+    int m_graphW = 0;              // 曲线区宽度
 
     HFONT m_fontLabel = nullptr;   // 标签字体
     HFONT m_fontValue = nullptr;   // 数值字体
