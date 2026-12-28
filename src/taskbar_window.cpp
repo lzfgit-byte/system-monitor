@@ -332,81 +332,41 @@ void TaskbarWindow::ReassertTopmost() {
     g_inReassert = false;
 }
 
-// 全屏探测：自顶向下枚举顶层窗口，若存在可见的、完整覆盖任务栏所在屏幕的
-// 窗口（排除桌面/壳层/自身窗口），视为有全屏应用（浏览器 F11、视频全屏、
-// 游戏独占全屏等）。此时任务栏被盖住，读窗应随之隐藏，否则悬浮在全屏
-// 内容之上。最大化的普通窗口只覆盖工作区（不含任务栏条），不会误判。
-struct FullscreenProbe {
-    RECT screen = {};
-    bool covered = false;
-};
-
-static BOOL CALLBACK FullscreenProbeProc(HWND h, LPARAM lp) {
-    auto* p = reinterpret_cast<FullscreenProbe*>(lp);
-    if (!IsWindowVisible(h)) return TRUE;
-
-    wchar_t cls[64] = {};
-    if (GetClassNameW(h, cls, 64)) {
-        // 桌面/壳层/自身窗口跳过；TextInputHost（Windows 输入体验）的
-        // CoreWindow 常驻可见且恒覆盖全屏，也在跳过之列
-        // ShellHandwritingCanvas（TabTip 手写面板画布）常驻可见且矩形覆盖整屏，
-        // 会被几何探测误判为全屏应用，带 GUID 后缀故按前缀匹配跳过
-        bool skip = !wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") ||
-            !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd") ||
-            !wcscmp(cls, L"Windows.UI.Core.CoreWindow") ||
-            !wcsncmp(cls, L"ShellHandwritingCanvas", 22) ||
-            !wcscmp(cls, kWndClass) || !wcscmp(cls, L"MonitorHoverWindow") ||
-            !wcscmp(cls, L"MonitorPanelWindow") || !wcscmp(cls, L"MonitorSettingsWindow") ||
-            !wcscmp(cls, L"MonitorHistoryWindow");
-        if (skip) return TRUE;
-    }
+// 读窗显隐以任务栏自身的显示状态为准，不再探测"是否有全屏应用覆盖屏幕"：
+// 全屏应用下任务栏往往仍然可见（读窗应跟着显示），而几何探测会把输入体验、
+// 手写面板等常驻全屏窗口误判为全屏应用。任务栏不显示的情形：窗口隐藏
+// （IsWindowVisible 为假），或矩形退化/移出屏幕（自动隐藏折叠态）。
+bool TaskbarWindow::IsTaskbarVisible() const {
+    HWND tb = m_taskbar && IsWindow(m_taskbar) ? m_taskbar : FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!tb || !IsWindowVisible(tb)) return false;
 
     RECT r{};
-    GetWindowRect(h, &r);
-    if (r.left <= p->screen.left && r.right >= p->screen.right &&
-        r.top <= p->screen.top && r.bottom >= p->screen.bottom) {
-        p->covered = true;
-        return FALSE;   // 已找到覆盖全屏的窗口，停止枚举
-    }
-    return TRUE;
+    GetWindowRect(tb, &r);
+    if (IsRectEmpty(&r)) return false;
+
+    // 矩形必须与任务栏所在显示器相交；折叠/隐藏态的窗口矩形在屏幕外，
+    // 相交判定为假。取不到显示器信息时按显示处理，避免误藏。
+    HMONITOR mon = MonitorFromWindow(tb, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{ sizeof(mi) };
+    if (!GetMonitorInfoW(mon, &mi)) return true;
+    RECT inter{};
+    return IntersectRect(&inter, &r, &mi.rcMonitor) != 0;
 }
 
-bool TaskbarWindow::IsFullscreenActive() const {
-    HWND tb = m_taskbar && IsWindow(m_taskbar) ? m_taskbar : FindWindowW(L"Shell_TrayWnd", nullptr);
-    RECT screen{};
-    if (tb) {
-        MONITORINFO mi{ sizeof(mi) };
-        HMONITOR mon = MonitorFromWindow(tb, MONITOR_DEFAULTTONEAREST);
-        if (GetMonitorInfoW(mon, &mi)) screen = mi.rcMonitor;
-    }
-    if (IsRectEmpty(&screen)) {
-        screen.left = 0;
-        screen.top = 0;
-        screen.right = GetSystemMetrics(SM_CXSCREEN);
-        screen.bottom = GetSystemMetrics(SM_CYSCREEN);
-    }
-
-    FullscreenProbe p;
-    p.screen = screen;
-    EnumWindows(FullscreenProbeProc, reinterpret_cast<LPARAM>(&p));
-    return p.covered;
-}
-
-void TaskbarWindow::UpdateFullscreenVisibility() {
+void TaskbarWindow::UpdateTaskbarVisibility() {
     if (!m_hwnd) return;
-    bool fs = IsFullscreenActive();
-    if (fs) {
-        m_fsHidden = true;
+    if (!IsTaskbarVisible()) {
+        m_tbHidden = true;
         if (IsWindowVisible(m_hwnd)) Show(false);   // 同时隐藏悬浮详情窗
-    } else if (m_fsHidden) {
-        m_fsHidden = false;
+    } else if (m_tbHidden) {
+        m_tbHidden = false;
         if (Config::Get().taskbar_enabled) Show(true);
     }
 }
 
 void TaskbarWindow::RepositionIfNeeded() {
-    UpdateFullscreenVisibility();
-    if (m_fsHidden) return;     // 全屏期间保持隐藏，不重申置顶、不重排
+    UpdateTaskbarVisibility();
+    if (m_tbHidden) return;     // 任务栏不显示期间保持隐藏，不重申置顶、不重排
     ReassertTopmost();
     RebuildLayout();
     Render();

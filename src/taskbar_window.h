@@ -31,6 +31,7 @@ public:
     void ReassertTopmost();       // 被任务栏压住时抬回置顶带顶部（仅在必要时）
     void RecreateFont();          // 字号变更后重建字体并重排
     void UpdateHover();           // 定时检测鼠标是否悬停在读数上，控制详情窗口
+    bool IsTaskbarVisible() const; // 任务栏自身是否处于显示状态（读窗显隐的依据）
     HWND Hwnd() const { return m_hwnd; }
     bool IsVisible() const { return m_hwnd && IsWindowVisible(m_hwnd); }
 
@@ -44,8 +45,7 @@ private:
     LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam);
 
     void EnsureTaskbar();         // 任务栏句柄失效时重建窗口
-    void UpdateFullscreenVisibility(); // 全屏应用覆盖任务栏所在屏幕时隐藏读窗
-    bool IsFullscreenActive() const;   // 探测是否有顶层窗口完整覆盖任务栏所在屏幕
+    void UpdateTaskbarVisibility();    // 任务栏不显示时隐藏读窗（恢复显示后再显示）
     void RebuildLayout();         // 组装文本、测量宽度、计算位置
     void ApplyPosition(int x, int y, int w, int h);
     void Render();
@@ -60,7 +60,7 @@ private:
     RECT m_taskbarRect = {};
     RECT m_trayRect = {};
     bool m_embedded = false;
-    bool m_fsHidden = false;      // 因全屏应用而隐藏（退出全屏后恢复）
+    bool m_tbHidden = false;      // 因任务栏不显示而隐藏（任务栏恢复显示后恢复）
 
     int m_width = 200;
     int m_height = 30;

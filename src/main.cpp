@@ -170,11 +170,11 @@ void OnConfigChanged() {
         SetTimer(g_main_hwnd, IDT_COLLECT, cfg.refresh_interval_ms, nullptr);
     }
 
-    // 任务栏窗口显隐
+    // 任务栏窗口显隐（以任务栏自身显示状态为准；任务栏隐藏时读窗保持隐藏）
     if (cfg.taskbar_enabled) {
         if (!g_taskbar.Hwnd()) {
             g_taskbar.Create(GetModuleHandle(nullptr));
-        } else {
+        } else if (g_taskbar.IsTaskbarVisible()) {
             g_taskbar.Show(true);
             g_taskbar.Refresh();
         }
