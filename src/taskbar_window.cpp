@@ -151,6 +151,38 @@ void TaskbarWindow::CreateFontIfNeed() {
 // 布局：组装文本段、测量宽度、计算位置
 // ============================================================
 
+// 文字颜色跟随任务栏背景亮度：沿任务栏条中线采多个点（跳过自身读数区域），
+// 取中值亮度；浅底用深色字、深底用白字，浅色任务栏下也看得清。
+COLORREF TaskbarWindow::ComputeTextColor() const {
+    const COLORREF white = RGB(255, 255, 255);
+    if (IsRectEmpty(&m_taskbarRect)) return white;
+
+    RECT self{};
+    GetWindowRect(m_hwnd, &self);
+
+    HDC dc = GetDC(nullptr);
+    if (!dc) return white;
+
+    static constexpr int kSamples = 16;
+    int lum[kSamples];
+    int cnt = 0;
+    int y = (m_taskbarRect.top + m_taskbarRect.bottom) / 2;
+    for (int i = 0; i < kSamples; ++i) {
+        POINT pt;
+        pt.x = m_taskbarRect.left +
+            (2 * i + 1) * (m_taskbarRect.right - m_taskbarRect.left) / (2 * kSamples);
+        pt.y = y;
+        if (PtInRect(&self, pt)) continue;   // 自身读区的像素不代表任务栏背景
+        COLORREF c = GetPixel(dc, pt.x, pt.y);
+        lum[cnt++] = (GetRValue(c) * 299 + GetGValue(c) * 587 + GetBValue(c) * 114) / 1000;
+    }
+    ReleaseDC(nullptr, dc);
+
+    if (cnt == 0) return white;
+    std::sort(lum, lum + cnt);
+    return lum[cnt / 2] > 127 ? RGB(24, 24, 24) : white;
+}
+
 // 按用户自定义顺序收集勾选项，每 2 个自动分一列（第一行/第二行）；
 // 标题使用用户自定义文本（留空则用默认标题）；
 // 列宽跨行取最大值，数值宽度变化时列位置保持垂直对齐。
@@ -172,11 +204,11 @@ void TaskbarWindow::BuildGrid() {
     if (cells.size() % 2) cells.pop_back();
     if (cells.empty()) cells.push_back(L" ");
 
-    const COLORREF white = RGB(255, 255, 255);
+    const COLORREF fg = ComputeTextColor();
     std::vector<Segment> row0, row1;
     for (size_t i = 0; i < cells.size(); i += 2) {
-        row0.push_back({ cells[i], white });
-        row1.push_back({ cells[i + 1], white });
+        row0.push_back({ cells[i], fg });
+        row1.push_back({ cells[i + 1], fg });
     }
     m_grid.push_back(row0);
     m_grid.push_back(row1);

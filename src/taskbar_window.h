@@ -47,6 +47,7 @@ private:
     void EnsureTaskbar();         // 任务栏句柄失效时重建窗口
     void UpdateTaskbarVisibility();    // 任务栏不显示时隐藏读窗（恢复显示后再显示）
     void RebuildLayout();         // 组装文本、测量宽度、计算位置
+    COLORREF ComputeTextColor() const; // 按任务栏背景亮度决定文字颜色（浅底深字/深底白字）
     void ApplyPosition(int x, int y, int w, int h);
     void Render();
     void BuildGrid();
