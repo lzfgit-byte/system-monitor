@@ -216,6 +216,16 @@ void OverlayWindow::Render() {
         x += valueExt[i].cx + segGap;
     }
 
+    // 实测 GDI 往 32 位 DIB 写字时 alpha 字节可能留 0，笔画会成透明洞；
+    // 按 RGB 签名区分笔画像素（底/边框颜色固定），补 alpha=255
+    for (int i = 0; i < w * h; ++i) {
+        DWORD rgb = px[i] & 0x00FFFFFF;
+        if (rgb != ((30u << 16) | (30u << 8) | 32) &&
+            rgb != ((16u << 16) | (16u << 8) | 18)) {
+            px[i] |= 0xFF000000;
+        }
+    }
+
     // 定位：主屏幕顶部居中
     RECT mon{};
     MONITORINFO mi{ sizeof(mi) };

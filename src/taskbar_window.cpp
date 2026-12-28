@@ -4,6 +4,7 @@
 #include "collector.h"
 #include <algorithm>
 #include <cwchar>
+#include <cstdio>
 
 TaskbarWindow g_taskbar;
 HoverWindow g_hover;
@@ -532,6 +533,12 @@ void TaskbarWindow::Render() {
         }
     }
 
+    // 实测 GDI 往 32 位 DIB section 写字时 alpha 字节可能留 0，UpdateLayeredWindow
+    // 的逐像素 Alpha 会把笔画当透明；统一为笔画像素补 alpha=255
+    for (int i = 0; i < w * h; ++i) {
+        if (px[i] != kBgAlpha) px[i] |= 0xFF000000;
+    }
+
     // 定位与内容一次更新（位置由 UpdateLayeredWindow 设置）
     POINT ptl{ static_cast<LONG>(m_lastX), static_cast<LONG>(m_lastY) };
     POINT ptSrc{ 0, 0 };
@@ -765,6 +772,10 @@ void HoverWindow::Render(HWND anchor) {
     for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
         TextOutW(m_memdc, padX, padY + i * lineH,
             lines[i].c_str(), static_cast<int>(lines[i].size()));
+    }
+    // 实测 GDI 往 32 位 DIB 写字时 alpha 字节可能留 0，笔画会成透明洞；补 alpha=255
+    for (int i = 0; i < w * h; ++i) {
+        if ((px[i] & 0xFF000000) != (208u << 24)) px[i] |= 0xFF000000;
     }
 
     // 定位：右对齐读数窗口、位于其上方；上方空间不足时改放下方
