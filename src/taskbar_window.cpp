@@ -332,10 +332,41 @@ void TaskbarWindow::ReassertTopmost() {
     g_inReassert = false;
 }
 
-// 读窗显隐以任务栏自身的显示状态为准，不再探测"是否有全屏应用覆盖屏幕"：
-// 全屏应用下任务栏往往仍然可见（读窗应跟着显示），而几何探测会把输入体验、
-// 手写面板等常驻全屏窗口误判为全屏应用。任务栏不显示的情形：窗口隐藏
-// （IsWindowVisible 为假），或矩形退化/移出屏幕（自动隐藏折叠态）。
+// 读窗显隐以任务栏是否真的显示为准：
+// 1. 任务栏窗口可见且矩形与所在显示器相交（覆盖自动隐藏折叠态）；
+// 2. 任务栏中心点没有被 Z 序更高的可见顶层窗口盖住（全屏应用遮挡任务栏）。
+// 最大化的普通窗口矩形不含任务栏中心点（只到工作区底边），不会误判；
+// Z 序在任务栏之下的常驻壳层窗口（输入体验、手写面板等）也不算遮挡。
+struct TaskbarOcclusionProbe {
+    HWND taskbar = nullptr;
+    POINT center = {};
+    bool covered = false;
+};
+
+// 自顶向下枚举（索引越小越靠上）；到达任务栏即停，任务栏之下的窗口不遮挡它
+static BOOL CALLBACK TaskbarOcclusionProbeProc(HWND h, LPARAM lp) {
+    auto* p = reinterpret_cast<TaskbarOcclusionProbe*>(lp);
+    if (h == p->taskbar) return FALSE;
+    if (!IsWindowVisible(h)) return TRUE;
+
+    // 跳过自身窗口：读窗/详情悬浮在任务栏区域上方但不算遮挡任务栏
+    wchar_t cls[64] = {};
+    if (GetClassNameW(h, cls, 64)) {
+        if (!wcscmp(cls, kWndClass) || !wcscmp(cls, L"MonitorHoverWindow") ||
+            !wcscmp(cls, L"MonitorPanelWindow") || !wcscmp(cls, L"MonitorSettingsWindow") ||
+            !wcscmp(cls, L"MonitorHistoryWindow"))
+            return TRUE;
+    }
+
+    RECT r{};
+    GetWindowRect(h, &r);
+    if (PtInRect(&r, p->center)) {
+        p->covered = true;
+        return FALSE;   // 已找到盖住任务栏中心的窗口，停止枚举
+    }
+    return TRUE;
+}
+
 bool TaskbarWindow::IsTaskbarVisible() const {
     HWND tb = m_taskbar && IsWindow(m_taskbar) ? m_taskbar : FindWindowW(L"Shell_TrayWnd", nullptr);
     if (!tb || !IsWindowVisible(tb)) return false;
@@ -350,7 +381,15 @@ bool TaskbarWindow::IsTaskbarVisible() const {
     MONITORINFO mi{ sizeof(mi) };
     if (!GetMonitorInfoW(mon, &mi)) return true;
     RECT inter{};
-    return IntersectRect(&inter, &r, &mi.rcMonitor) != 0;
+    if (!IntersectRect(&inter, &r, &mi.rcMonitor)) return false;
+
+    // 任务栏中心点被更高 Z 序的可见窗口盖住 = 任务栏实际看不到
+    TaskbarOcclusionProbe probe;
+    probe.taskbar = tb;
+    probe.center.x = (r.left + r.right) / 2;
+    probe.center.y = (r.top + r.bottom) / 2;
+    EnumWindows(TaskbarOcclusionProbeProc, reinterpret_cast<LPARAM>(&probe));
+    return !probe.covered;
 }
 
 void TaskbarWindow::UpdateTaskbarVisibility() {
