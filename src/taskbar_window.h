@@ -75,6 +75,10 @@ private:
     HDC m_memdc = nullptr;
     HBITMAP m_dib = nullptr;
     void* m_bits = nullptr;
+    // 覆盖率遮罩：不透明黑底上以白字写字，预乘结果即覆盖率，用于精确抗锯齿合成
+    HDC m_maskdc = nullptr;
+    HBITMAP m_maskdib = nullptr;
+    void* m_maskbits = nullptr;
     int m_w = 0, m_h = 0;
 };
 

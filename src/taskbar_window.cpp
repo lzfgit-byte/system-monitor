@@ -109,7 +109,16 @@ void TaskbarWindow::Destroy() {
         DeleteDC(m_memdc);
         m_memdc = nullptr;
     }
+    if (m_maskdib) {
+        DeleteObject(m_maskdib);
+        m_maskdib = nullptr;
+    }
+    if (m_maskdc) {
+        DeleteDC(m_maskdc);
+        m_maskdc = nullptr;
+    }
     m_bits = nullptr;
+    m_maskbits = nullptr;
     m_w = m_h = 0;
     if (m_hwnd) {
         DestroyWindow(m_hwnd);
@@ -490,6 +499,8 @@ void TaskbarWindow::Render() {
         DeleteObject(m_dib);
         m_dib = nullptr;
         if (m_memdc) { DeleteDC(m_memdc); m_memdc = nullptr; }
+        if (m_maskdib) { DeleteObject(m_maskdib); m_maskdib = nullptr; }
+        if (m_maskdc) { DeleteDC(m_maskdc); m_maskdc = nullptr; }
     }
     if (!m_dib) {
         BITMAPINFO bmi{};
@@ -499,46 +510,66 @@ void TaskbarWindow::Render() {
         bmi.bmiHeader.biPlanes = 1;
         bmi.bmiHeader.biBitCount = 32;
         m_dib = CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &m_bits, nullptr, 0);
-        if (!m_dib) return;
+        m_maskdib = CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &m_maskbits, nullptr, 0);
+        if (!m_dib || !m_maskdib) return;
         m_memdc = CreateCompatibleDC(nullptr);
         SelectObject(m_memdc, m_dib);
+        m_maskdc = CreateCompatibleDC(nullptr);
+        SelectObject(m_maskdc, m_maskdib);
         m_w = w;
         m_h = h;
     }
 
-    // 背景填充为近透明（alpha=1：视觉透明且整块矩形接收鼠标命中）
-    DWORD* px = static_cast<DWORD*>(m_bits);
-    for (int i = 0; i < w * h; ++i) px[i] = kBgAlpha;
-
-    // 绘制白色文字（灰度抗锯齿，避免 ClearType 在透明底上的彩边）
-    SelectObject(m_memdc, m_font);
-    SetBkMode(m_memdc, TRANSPARENT);
+    // 覆盖率遮罩：透明黑底（alpha=0）上以白字写字。GDI 对黑底的预乘结果
+    // RGB=255*c/255=c 即覆盖率本身，与字体颜色、alpha 字节写法无关，
+    // 取到精确的抗锯齿覆盖率（不透明底会让 GDI 写成二值，丢失灰度）
+    DWORD* mask = static_cast<DWORD*>(m_maskbits);
+    for (int i = 0; i < w * h; ++i) mask[i] = 0x00000000;
+    SelectObject(m_maskdc, m_font);
+    SetBkMode(m_maskdc, TRANSPARENT);
+    SetTextColor(m_maskdc, RGB(255, 255, 255));
 
     // 行高与整块垂直居中
     int lineHeight = 10;
     TEXTMETRICW tm{};
-    if (GetTextMetrics(m_memdc, &tm)) lineHeight = tm.tmHeight + 2;
+    if (GetTextMetrics(m_maskdc, &tm)) lineHeight = tm.tmHeight + 2;
 
     int blockH = lineHeight * static_cast<int>(m_grid.size()) - 2;
     int y = (h - blockH) / 2;
     if (y < 0) y = 0;
+
+    // 读数全部使用同一前景色（随背景亮度自适应：浅底深字/深底白字）
+    const COLORREF fg = (m_grid.empty() || m_grid[0].empty())
+        ? RGB(255, 255, 255) : m_grid[0][0].color;
+    const BYTE fr = static_cast<BYTE>(GetRValue(fg));
+    const BYTE fg2 = static_cast<BYTE>(GetGValue(fg));
+    const BYTE fb = static_cast<BYTE>(GetBValue(fg));
 
     for (size_t r = 0; r < m_grid.size(); ++r) {
         const auto& row = m_grid[r];
         int lineY = y + static_cast<int>(r) * lineHeight;
         int x = kLeftPad;
         for (size_t c = 0; c < row.size(); ++c) {
-            SetTextColor(m_memdc, row[c].color);
-            TextOutW(m_memdc, x, lineY, row[c].text.c_str(), static_cast<int>(row[c].text.size()));
+            TextOutW(m_maskdc, x, lineY, row[c].text.c_str(), static_cast<int>(row[c].text.size()));
             x += m_colW[c] + kSegGap;
         }
     }
 
-    // 实测 GDI 往 32 位 DIB section 写字时 alpha 字节留 0，UpdateLayeredWindow
-    // 的逐像素 Alpha 会把笔画当透明；笔画像素统一补 alpha=255（字形观感与
-    // 1.3.12 一致：实心笔画，颜色随背景亮度自适应）
+    // 合成到显示 DIB：DWM 对 AC_SRC_ALPHA 按预乘语义合成，因此写
+    // 预乘颜色（fg*c/255）+ alpha=覆盖率 c，边缘即为平滑抗锯齿渐变；
+    // 无笔画处保持 alpha=1 的近透明底（视觉透明且整块矩形接收鼠标命中）
+    DWORD* px = static_cast<DWORD*>(m_bits);
     for (int i = 0; i < w * h; ++i) {
-        if (px[i] != kBgAlpha) px[i] |= 0xFF000000;
+        DWORD p = mask[i];
+        int c = std::max({ static_cast<int>(p & 0xFF),
+                           static_cast<int>((p >> 8) & 0xFF),
+                           static_cast<int>((p >> 16) & 0xFF) });
+        px[i] = c > 0
+            ? (DWORD)((c << 24)
+                      | ((fb * c / 255) << 16)
+                      | ((fg2 * c / 255) << 8)
+                      | (fr * c / 255))
+            : kBgAlpha;
     }
 
     // 定位与内容一次更新（位置由 UpdateLayeredWindow 设置）
