@@ -6,6 +6,7 @@
 #include "overlay_window.h"
 #include "settings_window.h"
 #include "history_window.h"
+#include "stats_store.h"
 #include "app_version.h"
 #include <cwchar>
 #include <algorithm>
@@ -36,6 +37,9 @@ static constexpr int ID_VAL_PREFILL = 121;         // LLM 预填充速度
 static constexpr int ID_VAL_STATE = 122;           // LLM 生成状态
 static constexpr int ID_VAL_TOKIN = 125;           // LLM 累计输入 token
 static constexpr int ID_VAL_TOKOUT = 126;          // LLM 累计输出 token
+static constexpr int ID_VAL_TODAY_TOKIN = 127;     // 今日累计输入 token
+static constexpr int ID_VAL_TODAY_TOKOUT = 128;    // 今日累计输出 token
+static constexpr int ID_VAL_TOTAL_ENERGY = 129;    // 总能量消耗（CPU+GPU，安装以来）
 
 // 任务栏显示项的勾选/排序/标题设置已移到独立设置窗口（settings_window）
 static constexpr int ID_CHK_AUTOSTART = 124;
@@ -96,20 +100,23 @@ static const ItemDef kLlmItems[] = {
     { L"生成状态", ID_VAL_STATE, L"状态未知" },
     { L"累计输入 Token", ID_VAL_TOKIN, L"9999.99 亿" },
     { L"累计输出 Token", ID_VAL_TOKOUT, L"9999.99 亿" },
+    { L"今日累计输入 Token", ID_VAL_TODAY_TOKIN, L"9999.99 亿" },
+    { L"今日累计输出 Token", ID_VAL_TODAY_TOKOUT, L"9999.99 亿" },
 };
 static const ItemDef kOtherItems[] = {
     { L"内存", ID_VAL_MEM, L"100 %   (128.0 GB / 128.0 GB)" },
     { L"下载", ID_VAL_DOWN, L"9999.99 MB/s" },
     { L"上传", ID_VAL_UP, L"9999.99 MB/s" },
     { L"累计运行时长", ID_VAL_UPTIME, L"99999 天 23 小时" },
+    { L"总能量消耗", ID_VAL_TOTAL_ENERGY, L"9999.99 kWh" },
 };
 
 static const GroupDef kGroups[] = {
     { L"CPU 相关", RGB(200, 120, 0), kCpuItems, 5 },
     { L"GPU 相关", RGB(0, 130, 130), kGpuItems, 6 },
     { L"磁盘相关", RGB(60, 60, 60), kDiskItems, 3 },
-    { L"LLM 相关", RGB(140, 80, 180), kLlmItems, 5 },
-    { L"其他", RGB(90, 90, 90), kOtherItems, 4 },
+    { L"LLM 相关", RGB(140, 80, 180), kLlmItems, 7 },
+    { L"其他", RGB(90, 90, 90), kOtherItems, 5 },
 };
 static constexpr int GROUP_COUNT = 5;
 static constexpr int ID_HEADER_BASE = 170;   // 分组标题控件 ID 起点
@@ -475,6 +482,16 @@ void PanelWindow::RefreshValues() {
         SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_TOKOUT), L"--");
     }
 
+    // 今日累计 token（按天聚合；当天无记录显示 0）
+    const DayRecord* today = g_stats.TodayRecord();
+    if (today) {
+        SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_TODAY_TOKIN), FormatTokens(today->tok_in).c_str());
+        SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_TODAY_TOKOUT), FormatTokens(today->tok_out).c_str());
+    } else {
+        SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_TODAY_TOKIN), L"0");
+        SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_TODAY_TOKOUT), L"0");
+    }
+
     // 本次运行累计统计
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_UPTIME), FormatUptime(d.uptime_seconds).c_str());
 
@@ -487,6 +504,15 @@ void PanelWindow::RefreshValues() {
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_CPU_ENERGY), buf);
     swprintf(buf, 160, L"%.2f Wh", d.gpu_energy_wh);
     SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_GPU_ENERGY), buf);
+
+    // 总能量消耗 = CPU + GPU 能量累计（安装以来）；过大换算 kWh
+    double totalWh = d.cpu_energy_wh + d.gpu_energy_wh;
+    if (totalWh >= 10000) {
+        swprintf(buf, 160, L"%.2f kWh", totalWh / 1000.0);
+    } else {
+        swprintf(buf, 160, L"%.2f Wh", totalWh);
+    }
+    SetWindowTextW(GetDlgItem(m_hwnd, ID_VAL_TOTAL_ENERGY), buf);
 }
 
 // ============================================================

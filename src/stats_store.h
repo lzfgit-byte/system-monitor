@@ -58,6 +58,7 @@ public:
     // 天记录按日期升序，当天在最后
     const std::vector<DayRecord>& Days() const { return m_days; }
     const DayRecord* Find(const std::wstring& date) const;
+    const DayRecord* TodayRecord() const;   // 当天记录（无则 nullptr）
 
 private:
     DayRecord& DayRef(const std::wstring& date);

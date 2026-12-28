@@ -260,3 +260,7 @@ void StatsStore::AddLlmTokens(uint64_t in, uint64_t out) {
     rec.tok_in += in;
     rec.tok_out += out;
 }
+
+const DayRecord* StatsStore::TodayRecord() const {
+    return Find(TodayDateStr());
+}
