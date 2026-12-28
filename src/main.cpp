@@ -214,7 +214,21 @@ void OnModeSwitched() {
 // 入口
 // ============================================================
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+// 命令行是否带 /boot 标记（开机自启启动）
+static bool HasBootFlag(PWSTR cmdLine) {
+    if (!cmdLine) return false;
+    std::wstring cmd = cmdLine;
+    size_t i = 0;
+    while (i < cmd.size()) {
+        size_t j = i;
+        while (j < cmd.size() && cmd[j] != L' ') ++j;
+        if (_wcsicmp(cmd.substr(i, j - i).c_str(), L"/boot") == 0) return true;
+        i = j + 1;
+    }
+    return false;
+}
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     SetProcessDPIAware();
 
     INITCOMMONCONTROLSEX icc{};
@@ -229,6 +243,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     Config::Load();
+
+    // 开机自启（Run 键带 /boot）启动时面板隐藏到托盘；旧版命令补写标记
+    bool bootStart = HasBootFlag(lpCmdLine);
+    std::wstring runCmd = Config::AutostartCommand();
+    if (!runCmd.empty() && runCmd.find(L"/boot") == std::wstring::npos) {
+        Config::SetAutostart(true);
+    }
+
     InitializeCriticalSection(&g_data_cs);
 
     // 跨会话累计统计（加载历史天记录、清理超 30 天数据）
@@ -275,8 +297,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // CPU 温度辅助进程
     g_sidecarThread = CreateThread(nullptr, 0, SidecarThreadProc, nullptr, 0, nullptr);
 
-    // 首次启动显示面板
-    if (Config::Get().show_panel_on_start) {
+    // 手动启动按设置显示面板；开机自启（/boot）隐藏到托盘
+    if (Config::Get().show_panel_on_start && !bootStart) {
         g_panel.Show(true);
     }
 

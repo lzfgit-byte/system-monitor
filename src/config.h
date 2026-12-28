@@ -59,8 +59,9 @@ bool SaveMode(const std::wstring& name);   // 当前配置保存为模式（同�
 bool SwitchMode(const std::wstring& name); // 加载模式为当前配置并回写生效文件
 bool DeleteMode(const std::wstring& name); // 删除模式文件
 
-// 开机自启：写/删 HKCU\...\Run 注册表值
+// 开机自启：写/删 HKCU\...\Run 注册表值（命令带 /boot 标记）
 void SetAutostart(bool enabled);
-bool AutostartEnabled();   // 从注册表读取实际状态
+bool AutostartEnabled();          // 从注册表读取实际状态
+std::wstring AutostartCommand();  // 当前 Run 值（空 = 未设置）
 
 }  // namespace Config

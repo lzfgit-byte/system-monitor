@@ -459,7 +459,8 @@ void Config::SetAutostart(bool enabled) {
         return;
 
     if (enabled) {
-        std::wstring cmd = L"\"" + ExeDirPath() + L"\\monitor.exe\"";
+        // /boot 标记：开机自启启动时面板隐藏到托盘（手动启动不受影响）
+        std::wstring cmd = L"\"" + ExeDirPath() + L"\\monitor.exe\" /boot";
         RegSetValueExW(hkey, kRunValue, 0, REG_SZ,
             reinterpret_cast<const BYTE*>(cmd.c_str()),
             static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
@@ -467,6 +468,21 @@ void Config::SetAutostart(bool enabled) {
         RegDeleteValueW(hkey, kRunValue);
     }
     RegCloseKey(hkey);
+}
+
+std::wstring Config::AutostartCommand() {
+    HKEY hkey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_QUERY_VALUE, &hkey) != ERROR_SUCCESS)
+        return std::wstring();
+
+    wchar_t buf[MAX_PATH] = {};
+    DWORD size = sizeof(buf);
+    DWORD type = 0;
+    LONG r = RegQueryValueExW(hkey, kRunValue, nullptr, &type,
+        reinterpret_cast<BYTE*>(buf), &size);
+    RegCloseKey(hkey);
+    if (r != ERROR_SUCCESS) return std::wstring();
+    return std::wstring(buf);
 }
 
 bool Config::AutostartEnabled() {
