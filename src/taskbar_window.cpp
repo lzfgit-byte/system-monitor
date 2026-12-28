@@ -30,6 +30,7 @@ static void CALLBACK ReorderHook(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, 
 
 static constexpr wchar_t kWndClass[] = L"MonitorTaskbarWindow";
 
+
 // ============================================================
 // 查找托盘通知区窗口（TrayNotifyWnd），作为右侧定位锚点
 // ============================================================
@@ -533,10 +534,11 @@ void TaskbarWindow::Render() {
         }
     }
 
-    // 实测 GDI 往 32 位 DIB section 写字时 alpha 字节可能留 0，UpdateLayeredWindow
-    // 的逐像素 Alpha 会把笔画当透明；统一为笔画像素补 alpha=255
-    for (int i = 0; i < w * h; ++i) {
-        if (px[i] != kBgAlpha) px[i] |= 0xFF000000;
+    // 恢复笔画 alpha（见 FixStrokeAlpha 注释）；读数全部使用同一前景色
+    {
+        const COLORREF fg = (m_grid.empty() || m_grid[0].empty())
+            ? RGB(255, 255, 255) : m_grid[0][0].color;
+        FixStrokeAlpha(px, w, h, fg, -1, -1, -1, -1, -1, -1);
     }
 
     // 定位与内容一次更新（位置由 UpdateLayeredWindow 设置）
@@ -773,10 +775,8 @@ void HoverWindow::Render(HWND anchor) {
         TextOutW(m_memdc, padX, padY + i * lineH,
             lines[i].c_str(), static_cast<int>(lines[i].size()));
     }
-    // 实测 GDI 往 32 位 DIB 写字时 alpha 字节可能留 0，笔画会成透明洞；补 alpha=255
-    for (int i = 0; i < w * h; ++i) {
-        if ((px[i] & 0xFF000000) != (208u << 24)) px[i] |= 0xFF000000;
-    }
+    // 恢复笔画 alpha；详情文字单一前景色，底色 alpha 固定 208 不会被误处理
+    FixStrokeAlpha(px, w, h, RGB(240, 240, 240), -1, -1, -1, -1, -1, -1);
 
     // 定位：右对齐读数窗口、位于其上方；上方空间不足时改放下方
     RECT ar{};
