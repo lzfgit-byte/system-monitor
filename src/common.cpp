@@ -3,24 +3,6 @@
 #include <cstdio>
 #include <cwchar>
 #include <cwctype>
-#include <algorithm>
-
-void FixStrokeAlpha(DWORD* px, int w, int h, COLORREF fg,
-                    int s1r, int s1g, int s1b, int s2r, int s2g, int s2b) {
-    int fr = std::max(1, static_cast<int>(GetRValue(fg)));
-    int fg2 = std::max(1, static_cast<int>(GetGValue(fg)));
-    int fb = std::max(1, static_cast<int>(GetBValue(fg)));
-    for (int i = 0; i < w * h; ++i) {
-        DWORD p = px[i];
-        if ((p & 0xFF000000) != 0) continue;   // 只处理 GDI 写的 alpha=0 像素
-        int cr = (int)(p & 0xFF), cg = (int)((p >> 8) & 0xFF), cb = (int)((p >> 16) & 0xFF);
-        if (cr == s1r && cg == s1g && cb == s1b) continue;
-        if (cr == s2r && cg == s2g && cb == s2b) continue;
-        int a = std::max({ cr * 255 / fr, cg * 255 / fg2, cb * 255 / fb });
-        if (a > 255) a = 255;
-        px[i] = (DWORD)((a << 24) | (fb << 16) | (fg2 << 8) | fr);
-    }
-}
 
 MonitorData g_data;
 CRITICAL_SECTION g_data_cs;

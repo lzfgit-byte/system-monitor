@@ -136,12 +136,6 @@ void OnModeSwitched();       // 配置模式切换后：整体刷新（字体/�
 void OnExit();               // 退出程序
 void UpdateTrayTooltip();    // 更新托盘图标提示文本
 
-// 笔画 alpha 恢复：实测 GDI 往 32 位 DIB section 写字时 alpha 字节留 0、RGB 为
-// 相对黑底预乘的结果（RGB = fg*c/255）；逐像素 Alpha 合成需要直存 alpha 与原始
-// 颜色，从 RGB 反推覆盖率 c 并写回。s1/s2 为需跳过的底色 RGB（-1 表示不跳过）
-void FixStrokeAlpha(DWORD* px, int w, int h, COLORREF fg,
-                    int s1r, int s1g, int s1b, int s2r, int s2g, int s2b);
-
 // ---- 工具函数 ----
 std::wstring FormatSpeed(uint64_t bytesPerSec);   // 例如 "1.25 MB/s"
 std::wstring FormatSizeMb(uint64_t mb);           // 例如 "14.2 GB"

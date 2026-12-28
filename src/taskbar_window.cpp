@@ -534,11 +534,11 @@ void TaskbarWindow::Render() {
         }
     }
 
-    // 恢复笔画 alpha（见 FixStrokeAlpha 注释）；读数全部使用同一前景色
-    {
-        const COLORREF fg = (m_grid.empty() || m_grid[0].empty())
-            ? RGB(255, 255, 255) : m_grid[0][0].color;
-        FixStrokeAlpha(px, w, h, fg, -1, -1, -1, -1, -1, -1);
+    // 实测 GDI 往 32 位 DIB section 写字时 alpha 字节留 0，UpdateLayeredWindow
+    // 的逐像素 Alpha 会把笔画当透明；笔画像素统一补 alpha=255（字形观感与
+    // 1.3.12 一致：实心笔画，颜色随背景亮度自适应）
+    for (int i = 0; i < w * h; ++i) {
+        if (px[i] != kBgAlpha) px[i] |= 0xFF000000;
     }
 
     // 定位与内容一次更新（位置由 UpdateLayeredWindow 设置）
@@ -775,8 +775,10 @@ void HoverWindow::Render(HWND anchor) {
         TextOutW(m_memdc, padX, padY + i * lineH,
             lines[i].c_str(), static_cast<int>(lines[i].size()));
     }
-    // 恢复笔画 alpha；详情文字单一前景色，底色 alpha 固定 208 不会被误处理
-    FixStrokeAlpha(px, w, h, RGB(240, 240, 240), -1, -1, -1, -1, -1, -1);
+    // 实测 GDI 写字 alpha 留 0 会让笔画成透明洞；补 alpha=255（底色 alpha 固定 208 不受影响）
+    for (int i = 0; i < w * h; ++i) {
+        if ((px[i] & 0xFF000000) != (208u << 24)) px[i] |= 0xFF000000;
+    }
 
     // 定位：右对齐读数窗口、位于其上方；上方空间不足时改放下方
     RECT ar{};
