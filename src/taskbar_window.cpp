@@ -386,6 +386,32 @@ struct TaskbarOcclusionProbe {
     bool covered = false;
 };
 
+// 壳层/输入宿主进程（开始菜单、输入体验、搜索、小组件等）：它们的宿主窗口
+// 常常是全屏且可命中，但在任务栏区域视觉透明。开始菜单打开时这些窗口会排到
+// 任务栏之上，几何探测会误判遮挡导致读窗被藏。排除它们，只认真正盖住任务栏的
+// 全屏应用（游戏、播放器、浏览器全屏等）。
+static bool IsShellHostWindow(HWND h) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid == 0) return false;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) return false;
+    wchar_t path[MAX_PATH] = {};
+    DWORD len = MAX_PATH;
+    bool shell = false;
+    if (QueryFullProcessImageNameW(proc, 0, path, &len)) {
+        const wchar_t* name = wcsrchr(path, L'\\');
+        name = name ? name + 1 : path;
+        shell = wcscmp(name, L"TextInputHost.exe") == 0
+             || wcscmp(name, L"StartMenuExperienceHost.exe") == 0
+             || wcscmp(name, L"ShellExperienceHost.exe") == 0
+             || wcscmp(name, L"SearchHost.exe") == 0
+             || wcscmp(name, L"Widgets.exe") == 0;
+    }
+    CloseHandle(proc);
+    return shell;
+}
+
 // 自顶向下枚举（索引越小越靠上）；到达任务栏即停，任务栏之下的窗口不遮挡它
 static BOOL CALLBACK TaskbarOcclusionProbeProc(HWND h, LPARAM lp) {
     auto* p = reinterpret_cast<TaskbarOcclusionProbe*>(lp);
@@ -399,13 +425,20 @@ static BOOL CALLBACK TaskbarOcclusionProbeProc(HWND h, LPARAM lp) {
             !wcscmp(cls, L"MonitorPanelWindow") || !wcscmp(cls, L"MonitorSettingsWindow") ||
             !wcscmp(cls, L"MonitorHistoryWindow"))
             return TRUE;
+        // 跳过桌面窗口：Progman/WorkerW 永远全屏且位于任务栏之下。本机实测
+        // EnumWindows 不枚举任务栏，"停在任务栏"失效，桌面窗会被误算成遮挡
+        if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW"))
+            return TRUE;
     }
 
     RECT r{};
     GetWindowRect(h, &r);
     if (PtInRect(&r, p->center)) {
-        p->covered = true;
-        return FALSE;   // 已找到盖住任务栏中心的窗口，停止枚举
+        // 壳层宿主窗口在任务栏区域视觉透明，不算遮挡（继续枚举其它窗口）
+        if (!IsShellHostWindow(h)) {
+            p->covered = true;
+            return FALSE;   // 已找到盖住任务栏中心的非壳层窗口，停止枚举
+        }
     }
     return TRUE;
 }
