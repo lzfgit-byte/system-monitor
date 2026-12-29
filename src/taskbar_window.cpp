@@ -21,11 +21,16 @@ static constexpr int kSegGap = 16;    // 段与段之间的间距
 static HWINEVENTHOOK g_reorderHook = nullptr;
 static bool g_inReassert = false;
 static DWORD g_lastReassert = 0;
+static bool g_recreateOnReposition = false;
 
 static void CALLBACK ReorderHook(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
     if (g_inReassert) return;
     if (GetTickCount() - g_lastReassert < 500) return;   // 防自身置顶触发循环
-    if (g_taskbar.IsVisible()) g_taskbar.RepositionIfNeeded();
+    if (!g_taskbar.IsVisible()) return;
+    // 重排事件（如打开开始菜单）后强制重建读窗，刷新 DWM 合成；否则读窗会被
+    // 任务栏盖住且窗口级操作（置顶/重显/移动）都拉不回来
+    g_recreateOnReposition = true;
+    g_taskbar.RepositionIfNeeded();
 }
 
 static constexpr wchar_t kWndClass[] = L"MonitorTaskbarWindow";
@@ -71,8 +76,7 @@ bool TaskbarWindow::Create(HINSTANCE hInst) {
 
     m_taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
 
-    // 顶层悬浮窗覆盖在任务栏区域上方。
-    // （嵌入任务栏的子窗口在 Win11 任务栏的合成渲染下不显示，故采用悬浮方案）
+    // 先按顶层悬浮窗创建（兜底用），随后尝试嵌入任务栏作为子窗口。
     m_hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         kWndClass, AppDisplayName(),
@@ -81,6 +85,17 @@ bool TaskbarWindow::Create(HINSTANCE hInst) {
         nullptr, nullptr, hInst, nullptr);
     m_embedded = false;
     if (!m_hwnd) return false;
+
+    // 嵌入任务栏作为子窗口：子窗口随任务栏一起被 DWM 合成，开始菜单打开时
+    // 不会被任务栏压住。悬浮置顶方案在 Win11 下会被任务栏盖住且窗口级操作
+    // （置顶/重显/移动）都拉不回，只能销毁重建；嵌入从根上避免该问题。
+    // SetParent 失败（个别环境）则退回悬浮置顶 + 重建兜底。
+    if (m_taskbar && SetParent(m_hwnd, m_taskbar)) {
+        LONG_PTR style = GetWindowLongPtrW(m_hwnd, GWL_STYLE);
+        style = (style & ~WS_POPUP) | WS_CHILD;
+        SetWindowLongPtrW(m_hwnd, GWL_STYLE, style);
+        m_embedded = true;
+    }
 
     g_reorderHook = SetWinEventHook(EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER,
         nullptr, ReorderHook, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -354,23 +369,14 @@ bool TaskbarWindow::IsCoveredByTaskbar() const {
 
 void TaskbarWindow::ReassertTopmost() {
     if (!m_hwnd) return;
-    // 只在确实被任务栏压住时才处理。其它软件关闭、点击任务栏都会触发大量
-    // 重排事件；旧实现无条件 NOTOPMOST→TOPMOST 来回切换，每次切换都把读窗
-    // 从置顶带摘下再装回，反复暴露/重绘读窗下方的任务栏区域，造成图标闪烁。
-    if (!IsCoveredByTaskbar()) return;
-
+    if (m_embedded) return;   // 子窗口随任务栏合成，无需重申置顶
+    // 本机实测 EnumWindows 不枚举 Shell_TrayWnd，基于它的"是否被任务栏压住"
+    // 判定恒为假、守卫永远提前返回，读窗被任务栏压住后再也拉不回置顶带（打开
+    // 开始菜单时读数消失即此因）。改为无条件重申置顶：已置顶窗口直接再设一次
+    // TOPMOST 即回到置顶带顶部，不做 NOTOPMOST→TOPMOST 来回切换（那才是闪烁源）。
     g_inReassert = true;
-    // Win11 实测：已置顶窗口直接再设一次 TOPMOST 即可回到置顶带顶部，
-    // 无需先 NOTOPMOST（那个来回切换才是闪烁来源）
     SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    // 兜底：个别环境下仅设 TOPMOST 不生效时，才退回 NOTOPMOST→TOPMOST
-    if (IsCoveredByTaskbar()) {
-        SetWindowPos(m_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    }
     g_lastReassert = GetTickCount();
     g_inReassert = false;
 }
@@ -482,6 +488,16 @@ void TaskbarWindow::UpdateTaskbarVisibility() {
 void TaskbarWindow::RepositionIfNeeded() {
     UpdateTaskbarVisibility();
     if (m_tbHidden) return;     // 任务栏不显示期间保持隐藏，不重申置顶、不重排
+    if (g_recreateOnReposition && !m_embedded) {
+        // 悬浮兜底：重排事件（如打开开始菜单）后读窗会被任务栏盖住，且窗口级
+        // 操作都拉不回来；销毁重建窗口强制刷新 DWM 合成。嵌入方案无此问题。
+        g_recreateOnReposition = false;
+        HINSTANCE hInst = m_inst;
+        Destroy();
+        Create(hInst);          // Create 内部会再走一次 RepositionIfNeeded 完成渲染
+        return;
+    }
+    g_recreateOnReposition = false;
     ReassertTopmost();
     RebuildLayout();
     Render();
