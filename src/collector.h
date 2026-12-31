@@ -10,7 +10,8 @@
 // 数据来源：
 //   CPU 使用率   ：PDH 性能计数器（主）/ GetSystemTimes 差分（兜底）
 //   内存         ：GlobalMemoryStatusEx
-//   网速         ：GetIfTable2 累计字节差分（64 位计数器，无回绕问题）
+//   网速         ：GetIfTable2 累计字节差分（64 位计数器，无回绕问题；
+//                  只计物理网卡，跳过 WFP/QoS 等绑定过滤层子接口，避免重复求和虚高）
 //   磁盘         ：PDH（占用率/读写速度）+ GetDiskFreeSpaceEx（容量）
 //   磁盘         ：PDH（占用率/读写速度）
 //   GPU          ：NVML（使用率/显存/温度/功率/风扇），PDH GPU Engine 兜底

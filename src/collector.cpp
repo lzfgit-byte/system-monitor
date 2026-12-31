@@ -198,6 +198,10 @@ void Collector::CollectNetwork(MonitorData& d) {
         // 只统计处于活动状态的物理网卡：以太网(6)、Wi-Fi(71)
         if (row.OperStatus != IfOperStatusUp) continue;
         if (row.Type != IF_TYPE_ETHERNET_CSMACD && row.Type != IF_TYPE_IEEE80211) continue;
+        // 跳过绑定/过滤层子接口（WFP Filter、QoS Packet Scheduler、802.3 MAC Filter 等）：
+        // 它们与所绑定的物理网卡共享同一份累计收发字节，若一并求和会让网速虚高数倍
+        // （本机实测：Realtek 网卡被重复计 4 次，1.4 MB/s 显示成 6.8 MB/s）
+        if (row.InterfaceAndOperStatusFlags.FilterInterface) continue;
         inBytes += row.InOctets;
         outBytes += row.OutOctets;
     }
